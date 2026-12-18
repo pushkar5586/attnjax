@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "attnjax"
+version = "0.1.0"
+description = "Attention and the ilk, implemented from scratch in JAX."
+authors = [
+    { name = "Pushkar Agrawal" }
+]
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["attention", "transformer", "jax", "flax", "nnx"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = ["jax", "flax"]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.1.0",
+]
+docs = [
+    "sphinx",
+    "furo",
+    "nbsphinx",
+    "ipykernel",
+    "sphinx-copybutton",
+    "sphinx-autobuild",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["attnjax*"]

@@ -1,2 +1,17 @@
+*.png
+
 
 *.pyc
+__pycache__/
+
+*.egg-info
+*.egg-info/
+
+dist
+dist/*
+
+site
+site/*
+
+sphinx_docs/_build/
+sphinx_docs/api/
