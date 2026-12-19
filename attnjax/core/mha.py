@@ -39,7 +39,7 @@ class MultiHeadedAttentionBase(nnx.Module):
         rngs : nnx.Rngs,\
         use_bias_q=False, use_bias_k=False, use_bias_v=False, use_bias_o=False,\
         param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=1),\
+        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
         param_init = default_param_init,\
     ):
         r"""Initialize the Multi-Headed Attention Map.

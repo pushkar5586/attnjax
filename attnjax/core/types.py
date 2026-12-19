@@ -4,10 +4,13 @@ from flax import nnx
 
 from collections.abc import Callable
 
+
 Vector = jax.Array
 Matrix = jax.Array
+Tensor3D = jax.Array
 
 Sequence_t = Matrix
+SequenceBatch_t = Tensor3D
 AttentionMask_t = Matrix
 MatrixSoftmax_t = Callable[[Matrix], Matrix]
 

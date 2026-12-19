@@ -1,3 +1,12 @@
+r"""Class encapsulating the Encoder-Decoder Transformer described
+the `Algorithm 8` presented in the following paper:
+    
+    Formal Algorithms for Transformers by Mary Phuong, Marcus Hutter
+    (https://arxiv.org/pdf/2207.09238)
+
+This transformer architecture is usually used in Sequence-to-sequence (see2seq) models.
+"""
+
 import jax
 import jax.numpy as jnp
 from flax import nnx
@@ -10,7 +19,10 @@ from ..core.mha import (\
 )
 from ..core.layer_norm import LayerNorm
 
+from typing import Any
 from ..core.types import (\
+    Vector,\
+    Matrix,\
     Sequence_t,\
     AttentionMask_t,\
     MatrixSoftmax_t,\
@@ -37,8 +49,9 @@ class _Encoder(nnx.Module):
         rngs : nnx.Rngs,\
         use_bias_q=False, use_bias_k=False, use_bias_v=False, use_bias_o=False,\
         use_bias_mlp1=False, use_bias_mlp2=False,\
+        act_mlp1 : callable = nnx.relu,\
         param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=1),\
+        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
         param_init = default_param_init,\
     ):
         r"""Initialize the Encoder Block.
@@ -77,6 +90,9 @@ class _Encoder(nnx.Module):
                 (bool) Self-explanatory.
             use_bias_mlp2:
                 (bool) Self-explanatory.
+            act_mlp1:
+                (callable) the activation function used by MLP1.
+            
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the
                 Multi-Headed Attention map.
@@ -129,7 +145,7 @@ class _Encoder(nnx.Module):
         self.Wmlp1_dmlpXde = _init_params(rngs, shape=(self.dmlp, self.de))
         self.bmlp1_dmlp    = _init_params(rngs, shape=(self.dmlp,)) if self.use_bias_mlp1\
                                 else Zero(shape=(self.dmlp,), dtype=param_dtype)
-        self.act_mlp1      = nnx.relu
+        self.act_mlp1      = act_mlp1
 
         self.Wmlp2_deXdmlp = _init_params(rngs, shape=(self.de, self.dmlp))
         self.bmlp2_de      = _init_params(rngs, shape=(self.de,)) if self.use_bias_mlp1\
@@ -197,8 +213,9 @@ class _Decoder(nnx.Module):
         use_bias_q_sa=False, use_bias_k_sa=False, use_bias_v_sa=False, use_bias_o_sa=False,\
         use_bias_q_ca=False, use_bias_k_ca=False, use_bias_v_ca=False, use_bias_o_ca=False,\
         use_bias_mlp1=False, use_bias_mlp2=False,\
+        act_mlp1 : callable = nnx.relu,\
         param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=1),\
+        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
         param_init = default_param_init,\
     ):
         r"""Initialize the Decoder Block.
@@ -258,6 +275,8 @@ class _Decoder(nnx.Module):
                 (bool) Self-explanatory.
             use_bias_mlp2:
                 (bool) Self-explanatory.
+            act_mlp1:
+                (callable) the activation function used by MLP1.
 
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the
@@ -330,7 +349,7 @@ class _Decoder(nnx.Module):
         self.Wmlp1_dmlpXde = _init_params(rngs, shape=(d_mlp, d_e))
         self.bmlp1_dmlp = _init_params(rngs, shape=(d_mlp,)) if use_bias_mlp1\
                             else Zero(shape=(d_mlp,), dtype=param_dtype)
-        self.act_mlp1 = nnx.relu
+        self.act_mlp1 = act_mlp1
 
         self.Wmlp2_deXdmlp = _init_params(rngs, shape=(d_e, d_mlp))
         self.bmlp2_de = _init_params(rngs, shape=(d_e,)) if use_bias_mlp2\
@@ -414,8 +433,8 @@ class EDTransformer(nnx.Module):
         d_attn_enc : int, d_mid_enc : int, d_mlp_enc : int,\
         use_bias_q_enc=False, use_bias_k_enc=False, use_bias_v_enc=False, use_bias_o_enc=False,\
         use_bias_mlp1_enc=False, use_bias_mlp2_enc=False,\
-        param_dtype=jnp.float32,\
-        matrix_softmax_enc : MatrixSoftmax_t = partial(nnx.softmax, axis=1),\
+        act_mlp1_enc : callable = nnx.relu,\
+        matrix_softmax_enc : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
         param_init_enc = default_param_init,\
         #Decoder Layer Arguments:
         h_sa_dec : int = 2, h_ca_dec : int = 2,\
@@ -425,12 +444,17 @@ class EDTransformer(nnx.Module):
         use_bias_q_sa_dec=False, use_bias_k_sa_dec=False, use_bias_v_sa_dec=False, use_bias_o_sa_dec=False,\
         use_bias_q_ca_dec=False, use_bias_k_ca_dec=False, use_bias_v_ca_dec=False, use_bias_o_ca_dec=False,\
         use_bias_mlp1_dec=False, use_bias_mlp2_dec=False,\
-        matrix_softmax_dec : MatrixSoftmax_t = partial(nnx.softmax, axis=1),\
+        act_mlp1_dec : callable = nnx.relu,\
+        matrix_softmax_dec : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
         param_init_dec = default_param_init,\
+        #Final Layer:
+        matrix_softmax_f : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
         #All other params:
+        param_dtype=jnp.float32,\
         param_init = default_param_init,\
     ):
-        r"""
+        r"""Initialize the EDTransformer. 
+        Arguments are self-explanatory.
         """
 
         def _init_params(rngs, shape):
@@ -455,6 +479,7 @@ class EDTransformer(nnx.Module):
                 use_bias_o=use_bias_o_enc,\
                 use_bias_mlp1=use_bias_mlp1_enc,\
                 use_bias_mlp2=use_bias_mlp2_enc,\
+                act_mlp1=act_mlp1_enc,\
                 param_dtype=param_dtype,\
                 matrix_softmax=matrix_softmax_enc,\
                 param_init=param_init_enc,\
@@ -482,6 +507,7 @@ class EDTransformer(nnx.Module):
                 use_bias_o_ca=use_bias_o_ca_dec,\
                 use_bias_mlp1=use_bias_mlp1_dec,\
                 use_bias_mlp2=use_bias_mlp2_dec,\
+                act_mlp1=act_mlp1_dec,\
                 param_dtype=param_dtype,\
                 matrix_softmax=matrix_softmax_dec,\
                 param_init=param_init_dec,\
@@ -489,7 +515,9 @@ class EDTransformer(nnx.Module):
             
 
         self.encoder_blocks = create_encoder(rngs.params(L_enc))
-        self.decoder_blocks = create_encoder(rngs.params(L_dec))
+        self.decoder_blocks = create_decoder(rngs.params(L_dec))
+
+        self.matrix_softmax_f = matrix_softmax_f
         return
 
 
@@ -516,12 +544,24 @@ class EDTransformer(nnx.Module):
         return X
 
 
-    def __call__(self, x_tokids : jax.Array, z_tokids : jax.Array):
-        return self.forward(x_tokids=x_tokids, z_tokids=z_tokids)
+    def __call__(self,\
+        x_tokids : Vector,\
+        z_tokids : Vector,\
+        Mask_enc : AttentionMask_t,\
+        Mask_dec_sa : AttentionMask_t,\
+        Mask_dec_ca : AttentionMask_t,\
+    ):
+        return self.forward(\
+            x_tokids=x_tokids,\
+            z_tokids=z_tokids,\
+            Mask_enc=Mask_enc,\
+            Mask_dec_sa=Mask_dec_sa,\
+            Mask_dec_ca=Mask_dec_ca,\
+        )
 
     def forward(self,\
-        x_tokids : jax.Array,\
-        z_tokids : jax.Array,\
+        x_tokids : Vector,\
+        z_tokids : Vector,\
         Mask_enc : AttentionMask_t,\
         Mask_dec_sa : AttentionMask_t,\
         Mask_dec_ca : AttentionMask_t,\
@@ -559,7 +599,7 @@ class EDTransformer(nnx.Module):
                 A :math:`lx \times lx`matrix denoting the Attention Mask to be used
                 in the Multi-Headed Self-Attention layer in the Decoder blocks.
             
-            Mask_dec_sa:
+            Mask_dec_ca:
                 A :math:`lz \times lx`matrix denoting the Attention Mask to be used
                 in the Multi-Headed Cross-Attention layer in the Decoder blocks.
 
@@ -601,6 +641,143 @@ class EDTransformer(nnx.Module):
             Mask_sa=Mask_dec_sa, Mask_ca=Mask_dec_ca\
         )
         
-        P_deXlx = self.matrix_softmax_f(self.Wu_NvXde @ X_deXlx)
-        return P_deXlx
+        P_NvXlx = self.matrix_softmax_f(self.Wu_NvXde @ X_deXlx)
+        return P_NvXlx
+
+    
+    @staticmethod
+    def train(\
+        model : "EDTransformer",\
+        optimizer : "nnx.Optimizer",\
+        x_tokids_Nxlx : Matrix,\
+        z_tokids_Nxlz : Matrix,\
+        Mask_enc : AttentionMask_t,\
+        Mask_dec_sa : AttentionMask_t,\
+        Mask_dec_ca : AttentionMask_t,\
+        n_epochs : int = 1000,\
+    ) -> tuple["EDTransformer", Any]:
+        r"""Implementation of the canonical EDTraining ``Algorithm 11``
+        presented in the following paper:
+
+            Formal Algorithms for Transformers by Mary Phuong, Marcus Hutter
+            (https://arxiv.org/pdf/2207.09238)
+
+
+        Let the training data be represented as follows: :math:`(x_{1:N_{data}}, z_{1:N_{data}})`.
+
+        Args:
+            model:
+                (nnx.Module) A transformer model of type implemented by this EDTransformer class.
+            
+            optimizer:
+                (nnx.Optimizer) An nnx.Optimizer to train the model.
+            
+            x_tokids_Nxlx:
+                (jax.Array/Matrix) a Matrix with i-th row (:math:`i \in {1, ..., N}`) denotes the primary sequence
+                from the i-th pair from the training data: :math:`(x_{1:N_{data}}, z_{1:N_{data}})`.
+
+                We denote the i-th pair's context sequence by `x_tokids` -- a vector of shape (lx,).
+
+                Here: ``x_tokids`` is the primary sequence: an array of shape (lx,) containing the token ids, i.e., elements
+                in the set :math:`{1, 2, ..., Nv}` where :math:`Nv \in \mathbb{N}` is the
+                size of the vocabulary (i.e., total number of distinct tokens used to tokenize
+                strings like `x`).
+
+                ..note::
+                    Note that if "x" is an actual/real sequence, it is first tokenized
+                    into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
+                    its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
+                    fed as an argument to this transformer.
+            
+            z_tokids_Nxlz:
+                (jax.Array/Matrix) a Matrix with i-th row (:math:`i \in {1, ..., N}`) denotes the context sequence
+                from the i-th pair from the training data: :math:`(x_{1:N_{data}}, z_{1:N_{data}})`. 
+                
+                We denote the i-th pair's context sequence by `z_tokids` -- a vector of shape (lz,).
+                
+                Here: ``z_tokids`` is the context sequence: an array of shape (lz,) containing the token ids, i.e., elements
+                in the set :math:`{1, 2, ..., Nv}` where :math:`Nv \in \mathbb{N}` is the
+                size of the vocabulary (i.e., total number of distinct tokens used to tokenize
+                strings like `z`).
+
+            Mask_enc:
+                A :math:`lz \times lz`matrix denoting the Attention Mask to be used
+                in the Multi-Headed Self-Attention layer in the Encoder blocks.
+            
+            Mask_dec_sa:
+                A :math:`lx \times lx`matrix denoting the Attention Mask to be used
+                in the Multi-Headed Self-Attention layer in the Decoder blocks.
+            
+            Mask_dec_ca:
+                A :math:`lz \times lx`matrix denoting the Attention Mask to be used
+                in the Multi-Headed Cross-Attention layer in the Decoder blocks.
+            
+            n_epochs:
+                (int) the number of epochs (see Algorithm 11).
+
+        Returns:
+            (tuple) the input model but with updated parameters along with any other info of interest (such as training loss, etc.)
+        """
+
+        lx = x_tokids_Nxlx.shape[1]
+        lz = z_tokids_Nxlz.shape[1]
+
+        def loss_to_minimize(\
+            model : "EDTransformer",\
+            x_tokids_lx : Vector,\
+            z_tokids_lz : Vector,\
+            Mask_enc : AttentionMask_t,\
+            Mask_dec_sa : AttentionMask_t,\
+            Mask_dec_ca : AttentionMask_t,\
+        ) -> float:
+            P_NvXlx = model.forward(\
+                x_tokids=x_tokids_lx,\
+                z_tokids=z_tokids_lz,\
+                Mask_enc=Mask_enc,\
+                Mask_dec_sa=Mask_dec_sa,\
+                Mask_dec_ca=Mask_dec_ca,\
+            )
+            def f(c : tuple[float, Matrix], i : tuple[float, int]) -> tuple[tuple[float, Matrix], float]:
+                lt, P_NvXlx = c
+                xtp1, t = i
+                lt = lt + jnp.log(P_NvXlx[xtp1,t])
+                return (lt, P_NvXlx), lt
+            loglikelihood, _ = jax.lax.scan(\
+                f=f,\
+                init=(0., P_NvXlx),\
+                xs=(x_tokids_lx[1:], jnp.arange(lx-1))\
+            )
+            return -loglikelihood
+
+        val_and_grad_fn = nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False)
+
+        def process_data(\
+            carry : tuple["EDTransformer", nnx.Optimizer, tuple[AttentionMask_t, ...]],\
+            inp : tuple[Vector, Vector],\
+        ) -> tuple[tuple["EDTransformer", nnx.Optimizer], Any]:
+            model, optimizer, attn_masks = carry
+            x_tokids_lx, z_tokids_lz = inp
+            loss, grads = val_and_grad_fn(model, x_tokids_lx, z_tokids_lz, *attn_masks)
+            optimizer.update(model, grads)
+            return (model, optimizer, attn_masks), loss
+        
+        def process_epoch(\
+            carry : tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix, tuple[AttentionMask_t, ...]],\
+            inp : int,\
+        ) -> tuple[tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix], Any]:
+            model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks = carry
+            (model, optimizer), to_acc \
+                = jax.lax.scan(\
+                    f=process_data,\
+                    init=(model, optimizer, attn_masks),\
+                    xs=(x_tokids_Nxlx, z_tokids_Nxlz),\
+                )
+            return (model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks), to_acc
+
+        attn_masks = (Mask_enc, Mask_dec_sa, Mask_dec_ca)
+        init_data = (model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks)
+        final_model, _ = jax.lax.scan(f=process_epoch, init=init_data, xs=jnp.arange(n_epochs))
+        return final_model
+
+
 ##END_CLASS
