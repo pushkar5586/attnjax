@@ -10,7 +10,9 @@ from flax import nnx
 
 from functools import partial
 
+from typing import Optional, Any
 from .types import (\
+    JAX_PRNG_KEY,\
     Sequence_t,\
     AttentionMask_t,\
     MatrixSoftmax_t,\
@@ -33,12 +35,17 @@ class AttentionBase(nnx.Module):
     """
 
     def __init__(self,\
-        d_x : int, d_z : int, d_attn : int, d_out : int,\
-        rngs : nnx.Rngs,\
-        use_bias_q=False, use_bias_k=False, use_bias_v=False,\
-        param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
-        param_init = default_param_init,\
+        d_x : int,\
+        d_z : int,\
+        d_attn : int,\
+        d_out : int,\
+        jax_prng_key : JAX_PRNG_KEY,\
+        use_bias_q : Optional[bool] = False,\
+        use_bias_k : Optional[bool] = False,\
+        use_bias_v : Optional[bool] = False,\
+        param_dtype : Optional[Any] = jnp.float32,\
+        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initilize an Attention Map.
 
@@ -54,8 +61,8 @@ class AttentionBase(nnx.Module):
                 are projected and their similarity ascertained.
             d_out:
                 (int) the dimension of the output token-vectors obtained after applying this Attention map.
-            rngs:
-                (nnx.Rngs) is an nnx PRNG generator object. It should contain a stream named `params`.
+            jax_prng_key:
+                (jax.Array) is a jax PRNG key, typically generated using `jax.random.key(<seed>)`.
             use_bias_q:
                 (bool) True if a bias term be used to obtain `query` vectors from the token vectors of the primary 
                 sequence; else, False.
@@ -89,20 +96,23 @@ class AttentionBase(nnx.Module):
         self.use_bias_k = use_bias_k
         self.use_bias_v = use_bias_v
 
-        def _init_params(rngs, shape):
-            return nnx.Param(param_init(rngs.params(), shape, param_dtype))
+
+        k1, k2, k3, k4, k5, k6 = jax.random.split(jax_prng_key, 6)
+
+        def _init_params(jax_prng_key, shape):
+            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
         
-        self.Wq_dattnXdx = _init_params(rngs, shape=(self.dattn, self.dx))
-        self.bq_dattn    = _init_params(rngs, shape=(self.dattn,)) if self.use_bias_q\
-                            else Zero(shape=(self.dattn,), dtype=param_dtype)
+        self.Wq_dattnXdx = _init_params(k1, shape=(self.dattn, self.dx))
+        self.bq_dattn    = _init_params(k2, shape=(self.dattn,1)) if self.use_bias_q\
+                            else Zero(shape=(self.dattn,1), dtype=param_dtype)
 
-        self.Wk_dattnXdz = _init_params(rngs, shape=(self.dattn, self.dz))
-        self.bk_dattn    = _init_params(rngs, shape=(self.dattn,)) if self.use_bias_k\
-                            else Zero(shape=(self.dattn,), dtype=param_dtype)
+        self.Wk_dattnXdz = _init_params(k3, shape=(self.dattn, self.dz))
+        self.bk_dattn    = _init_params(k4, shape=(self.dattn,1)) if self.use_bias_k\
+                            else Zero(shape=(self.dattn,1), dtype=param_dtype)
 
-        self.Wv_doutXdz  = _init_params(rngs, shape=(self.dout, self.dz))
-        self.bv_dout     = _init_params(rngs, shape=(self.dout,)) if self.use_bias_v\
-                            else Zero((self.dout,), dtype=param_dtype)
+        self.Wv_doutXdz  = _init_params(k5, shape=(self.dout, self.dz))
+        self.bv_dout     = _init_params(k6, shape=(self.dout,1)) if self.use_bias_v\
+                            else Zero((self.dout,1), dtype=param_dtype)
 
         self.matrix_softmax_f = matrix_softmax
         return
@@ -111,8 +121,7 @@ class AttentionBase(nnx.Module):
         X : Sequence_t,\
         Z : Sequence_t,\
         Mask : AttentionMask_t,\
-        #Optional Arguments:
-        V : Sequence_t = None,\
+        V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Attention map.
 
@@ -151,7 +160,7 @@ class AttentionBase(nnx.Module):
         Q_dattnXlx = self.Wq_dattnXdx @ X_dxXlx + self.bq_dattn
         K_dattnx1z = self.Wk_dattnXdz @ Z_dzXlz + self.bk_dattn
 
-        if V_doutXlz is not None:
+        if V_doutXlz is None:
             V_doutXlz = self.Wv_doutXdz @ Z_dzXlz + self.bv_dout
             
         S_lzXlx = K_dattnx1z.T @ Q_dattnXlx
@@ -184,8 +193,7 @@ class SelfAttention(AttentionBase):
     def __call__(self, 
         X : Sequence_t,\
         Mask : AttentionMask_t,\
-        #Optional Arguments:
-        V : Sequence_t = None,\
+        V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Self-Attention map.
         
@@ -217,8 +225,7 @@ class CrossAttention(AttentionBase):
         X : Sequence_t,\
         Z : Sequence_t,\
         Mask : AttentionMask_t,\
-        #Optional Arguments:
-        V : Sequence_t = None,\
+        V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Cross-Attention map.
 

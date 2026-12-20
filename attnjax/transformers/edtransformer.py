@@ -5,6 +5,20 @@ the `Algorithm 8` presented in the following paper:
     (https://arxiv.org/pdf/2207.09238)
 
 This transformer architecture is usually used in Sequence-to-sequence (see2seq) models.
+
+
+.. figure:: /_static/edtransformer-architecture-light.svg
+   :class: only-light
+   :alt: Dataflow of the attnjax encoder-decoder transformer.
+   :align: center
+
+.. figure:: /_static/edtransformer-architecture-dark.svg
+   :class: only-dark
+   :alt: Dataflow of the attnjax encoder-decoder transformer.
+   :align: center
+
+   The ``EDTransformer`` forward pass, with the encoder and decoder blocks expanded.
+
 """
 
 import jax
@@ -19,8 +33,9 @@ from ..core.mha import (\
 )
 from ..core.layer_norm import LayerNorm
 
-from typing import Any
+from typing import Optional, Any
 from ..core.types import (\
+    JAX_PRNG_KEY,\
     Vector,\
     Matrix,\
     Sequence_t,\
@@ -46,13 +61,17 @@ class _Encoder(nnx.Module):
         d_mlp : int,\
         d_attn : int,\
         d_mid : int,\
-        rngs : nnx.Rngs,\
-        use_bias_q=False, use_bias_k=False, use_bias_v=False, use_bias_o=False,\
-        use_bias_mlp1=False, use_bias_mlp2=False,\
-        act_mlp1 : callable = nnx.relu,\
-        param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
-        param_init = default_param_init,\
+        jax_prng_key : JAX_PRNG_KEY,\
+        use_bias_q : Optional[bool] = False,\
+        use_bias_k : Optional[bool] = False,\
+        use_bias_v : Optional[bool] = False,\
+        use_bias_o : Optional[bool] = False,\
+        use_bias_mlp1 : Optional[bool] = False,\
+        use_bias_mlp2 : Optional[bool] = False,\
+        act_mlp1 : Optional[callable] = nnx.relu,\
+        param_dtype : Optional[Any] =jnp.float32,\
+        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initialize the Encoder Block.
 
@@ -71,8 +90,8 @@ class _Encoder(nnx.Module):
                 are projected and their similarity ascertained in each of the Attention heads.
             d_mid:
                 (int) the dimension of the output token-vectors obtained from each of the Attention heads.
-            rngs:
-                (nnx.Rngs) is an nnx PRNG generator object. It should contain a stream named `params`.
+            jax_prng_key:
+                (jax.Array) is a jax PRNG key, typically generated using `jax.random.key(<seed>)`.
             use_bias_q:
                 (bool) True if a bias term be used to obtain `query` vectors from the token vectors of the primary 
                 sequence in each of the Attention Heads; else, False.
@@ -114,11 +133,13 @@ class _Encoder(nnx.Module):
         self.use_bias_mlp1 = use_bias_mlp1
         self.use_bias_mlp2 = use_bias_mlp2
 
+        jprngkeys = jax.random.split(jax_prng_key, 5)
+
         self.mhsa = MultiHeadedSelfAttention(\
             h=h,\
             d_x=d_e, d_attn=d_attn, d_mid=d_mid,\
             d_out=d_e,\
-            rngs=rngs,\
+            jax_prng_key=jprngkeys[0],\
             use_bias_q=use_bias_q, use_bias_k=use_bias_k, use_bias_v=use_bias_v, use_bias_o=use_bias_o,\
             param_dtype=param_dtype,\
             matrix_softmax=matrix_softmax,\
@@ -127,29 +148,25 @@ class _Encoder(nnx.Module):
 
         self.layer_norm1 = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
         self.layer_norm2 = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
-        def _init_params(rngs, shape):
-            return nnx.Param(param_init(rngs.params(), shape, param_dtype))
+        def _init_params(jax_prng_key, shape):
+            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
         
-        self.Wmlp1_dmlpXde = _init_params(rngs, shape=(self.dmlp, self.de))
-        self.bmlp1_dmlp    = _init_params(rngs, shape=(self.dmlp,)) if self.use_bias_mlp1\
-                                else Zero(shape=(self.dmlp,), dtype=param_dtype)
+        self.Wmlp1_dmlpXde = _init_params(jprngkeys[1], shape=(self.dmlp, self.de))
+        self.bmlp1_dmlp    = _init_params(jprngkeys[2], shape=(self.dmlp,1)) if self.use_bias_mlp1\
+                                else Zero(shape=(self.dmlp,1), dtype=param_dtype)
         self.act_mlp1      = act_mlp1
 
-        self.Wmlp2_deXdmlp = _init_params(rngs, shape=(self.de, self.dmlp))
-        self.bmlp2_de      = _init_params(rngs, shape=(self.de,)) if self.use_bias_mlp1\
-                                else Zero(shape=(self.de,), dtype=param_dtype)
+        self.Wmlp2_deXdmlp = _init_params(jprngkeys[3], shape=(self.de, self.dmlp))
+        self.bmlp2_de      = _init_params(jprngkeys[4], shape=(self.de,1)) if self.use_bias_mlp2\
+                                else Zero(shape=(self.de,1), dtype=param_dtype)
         
         return
 
@@ -209,7 +226,7 @@ class _Decoder(nnx.Module):
         d_attn_ca : int,\
         d_mid_sa : int,\
         d_mid_ca : int,\
-        rngs : nnx.Rngs,\
+        jax_prng_key : JAX_PRNG_KEY,\
         use_bias_q_sa=False, use_bias_k_sa=False, use_bias_v_sa=False, use_bias_o_sa=False,\
         use_bias_q_ca=False, use_bias_k_ca=False, use_bias_v_ca=False, use_bias_o_ca=False,\
         use_bias_mlp1=False, use_bias_mlp2=False,\
@@ -248,8 +265,8 @@ class _Decoder(nnx.Module):
                 (int) the dimension of the value token-vectors output by each head of the multi-headed self-attention layer.
             d_mid_ca:
                 (int) the dimension of the value token-vectors output by each head of the multi-headed cross-attention layer.
-            rngs:
-                (nnx.Rngs) is an nnx PRNG generator object. It should contain a stream named `params`.
+            jax_prng_key:
+                (jax.Array) a jax PRNG key, typically generated by `jax.random.key(<seed>)`.
 
             use_bias_q_sa:
                 (bool) True if a bias term be used to obtain `query` vectors in the multi-headed self-attention layer; else, False.
@@ -294,11 +311,13 @@ class _Decoder(nnx.Module):
                 initializers from ``jax.nn.initializers`` library or to write your custom one.
         """
 
+        jprngkeys = jax.random.split(jax_prng_key, 6)
+
         self.mhsa = MultiHeadedSelfAttention(\
             h=h_sa,\
             d_x=d_e, d_attn=d_attn_sa, d_mid=d_mid_sa,\
             d_out=d_e,\
-            rngs=rngs,\
+            jax_prng_key=jprngkeys[0],\
             use_bias_q=use_bias_q_sa,\
             use_bias_k=use_bias_k_sa,\
             use_bias_v=use_bias_v_sa,\
@@ -310,30 +329,24 @@ class _Decoder(nnx.Module):
 
         self.layer_norm1 = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
         self.layer_norm2 = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
         self.layer_norm3 = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
         self.mhca = MultiHeadedCrossAttention(\
             h=h_ca,\
             d_x=d_e, d_z=d_e, d_attn=d_attn_ca, d_mid=d_mid_ca,\
             d_out=d_e,\
-            rngs=rngs,\
+            jax_prng_key=jprngkeys[1],\
             use_bias_q=use_bias_q_ca,\
             use_bias_k=use_bias_k_ca,\
             use_bias_v=use_bias_v_ca,\
@@ -343,17 +356,17 @@ class _Decoder(nnx.Module):
             param_init=param_init,\
         )
 
-        def _init_params(rngs, shape):
-            return nnx.Param(param_init(rngs.params(), shape, param_dtype))
+        def _init_params(jax_prng_key, shape):
+            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
         
-        self.Wmlp1_dmlpXde = _init_params(rngs, shape=(d_mlp, d_e))
-        self.bmlp1_dmlp = _init_params(rngs, shape=(d_mlp,)) if use_bias_mlp1\
-                            else Zero(shape=(d_mlp,), dtype=param_dtype)
+        self.Wmlp1_dmlpXde = _init_params(jprngkeys[2], shape=(d_mlp, d_e))
+        self.bmlp1_dmlp = _init_params(jprngkeys[3], shape=(d_mlp,1)) if use_bias_mlp1\
+                            else Zero(shape=(d_mlp,1), dtype=param_dtype)
         self.act_mlp1 = act_mlp1
 
-        self.Wmlp2_deXdmlp = _init_params(rngs, shape=(d_e, d_mlp))
-        self.bmlp2_de = _init_params(rngs, shape=(d_e,)) if use_bias_mlp2\
-                           else Zero(shape=(d_e,), dtype=param_dtype)
+        self.Wmlp2_deXdmlp = _init_params(jprngkeys[4], shape=(d_e, d_mlp))
+        self.bmlp2_de = _init_params(jprngkeys[5], shape=(d_e,1)) if use_bias_mlp2\
+                           else Zero(shape=(d_e,1), dtype=param_dtype)
         
         return
 
@@ -425,54 +438,75 @@ class EDTransformer(nnx.Module):
     """
 
     def __init__(self,\
-        rngs : nnx.Rngs,\
-        l_max : int, N_v : int,\
-        L_enc : int, L_dec : int, d_e : int, \
+        jax_prng_key : JAX_PRNG_KEY,\
+        l_max : int,\
+        N_v : int,\
+        L_enc : int,\
+        L_dec : int,\
+        d_e : int, \
         #Encoder Layer Arguments:
         h_enc : int,\
-        d_attn_enc : int, d_mid_enc : int, d_mlp_enc : int,\
-        use_bias_q_enc=False, use_bias_k_enc=False, use_bias_v_enc=False, use_bias_o_enc=False,\
-        use_bias_mlp1_enc=False, use_bias_mlp2_enc=False,\
-        act_mlp1_enc : callable = nnx.relu,\
-        matrix_softmax_enc : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
-        param_init_enc = default_param_init,\
+        d_attn_enc : int,\
+        d_mid_enc : int,\
+        d_mlp_enc : int,\
+        use_bias_q_enc : Optional[bool] = False,\
+        use_bias_k_enc : Optional[bool] = False,\
+        use_bias_v_enc : Optional[bool] = False,\
+        use_bias_o_enc : Optional[bool] = False,\
+        use_bias_mlp1_enc : Optional[bool] = False,\
+        use_bias_mlp2_enc : Optional[bool] = False,\
+        act_mlp1_enc : Optional[callable] = nnx.relu,\
+        matrix_softmax_enc : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        param_init_enc : Optional[callable] = default_param_init,\
         #Decoder Layer Arguments:
-        h_sa_dec : int = 2, h_ca_dec : int = 2,\
-        d_attn_sa_dec : int = 10, d_mid_sa_dec : int = 10,\
-        d_attn_ca_dec : int = 10, d_mid_ca_dec : int = 10,\
+        h_sa_dec : int = 2,\
+        h_ca_dec : int = 2,\
+        d_attn_sa_dec : int = 10,\
+        d_mid_sa_dec : int = 10,\
+        d_attn_ca_dec : int = 10,\
+        d_mid_ca_dec : int = 10,\
         d_mlp_dec : int = 2,\
-        use_bias_q_sa_dec=False, use_bias_k_sa_dec=False, use_bias_v_sa_dec=False, use_bias_o_sa_dec=False,\
-        use_bias_q_ca_dec=False, use_bias_k_ca_dec=False, use_bias_v_ca_dec=False, use_bias_o_ca_dec=False,\
-        use_bias_mlp1_dec=False, use_bias_mlp2_dec=False,\
-        act_mlp1_dec : callable = nnx.relu,\
-        matrix_softmax_dec : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
-        param_init_dec = default_param_init,\
+        use_bias_q_sa_dec : Optional[bool] = False,\
+        use_bias_k_sa_dec : Optional[bool] = False,\
+        use_bias_v_sa_dec : Optional[bool] = False,\
+        use_bias_o_sa_dec : Optional[bool] = False,\
+        use_bias_q_ca_dec : Optional[bool] = False,\
+        use_bias_k_ca_dec : Optional[bool] = False,\
+        use_bias_v_ca_dec : Optional[bool] = False,\
+        use_bias_o_ca_dec : Optional[bool] = False,\
+        use_bias_mlp1_dec : Optional[bool] = False,\
+        use_bias_mlp2_dec : Optional[bool] = False,\
+        act_mlp1_dec : Optional[callable] = nnx.relu,\
+        matrix_softmax_dec : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        param_init_dec : Optional[callable] = default_param_init,\
         #Final Layer:
-        matrix_softmax_f : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
+        matrix_softmax_f : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
         #All other params:
-        param_dtype=jnp.float32,\
-        param_init = default_param_init,\
+        param_dtype : Optional[Any] = jnp.float32,\
+        param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initialize the EDTransformer. 
         Arguments are self-explanatory.
         """
 
-        def _init_params(rngs, shape):
-            return nnx.Param(param_init(rngs.params(), shape, param_dtype))
+        k1, k2, k3, k4 = jax.random.split(jax_prng_key, 4)
 
-        self.We_deXNv   = _init_params(rngs, shape=(d_e, N_v))
-        self.Wp_deXlmax = _init_params(rngs, shape=(d_e, l_max))
-        self.Wu_NvXde   = _init_params(rngs, shape=(N_v, d_e)) ## is set to the transpose of We_deXNv by many.
+        def _init_params(jax_prng_key, shape):
+            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
+
+        self.We_deXNv   = _init_params(k1, shape=(d_e, N_v))
+        self.Wp_deXlmax = _init_params(k2, shape=(d_e, l_max))
+        self.Wu_NvXde   = _init_params(k3, shape=(N_v, d_e)) ## is set to the transpose of We_deXNv by many.
 
         @nnx.vmap(in_axes=(0), out_axes=(0))
-        def create_encoder(prng_key):
+        def create_encoder(jax_prng_key):
             return _Encoder(
                 h=h_enc,\
                 d_e=d_e,\
                 d_mlp=d_mlp_enc,\
                 d_attn=d_attn_enc,\
                 d_mid=d_mid_enc,\
-                rngs=nnx.Rngs(prng_key),\
+                jax_prng_key=jax_prng_key,\
                 use_bias_q=use_bias_q_enc,\
                 use_bias_k=use_bias_k_enc,\
                 use_bias_v=use_bias_v_enc,\
@@ -486,7 +520,7 @@ class EDTransformer(nnx.Module):
             )
         
         @nnx.vmap(in_axes=(0), out_axes=(0))
-        def create_decoder(prng_key):
+        def create_decoder(jax_prng_key):
             return _Decoder(
                 h_sa=h_sa_dec,\
                 h_ca=h_ca_dec,\
@@ -496,7 +530,7 @@ class EDTransformer(nnx.Module):
                 d_attn_ca=d_attn_ca_dec,\
                 d_mid_sa=d_mid_sa_dec,\
                 d_mid_ca=d_mid_ca_dec,\
-                rngs=nnx.Rngs(prng_key),\
+                jax_prng_key=jax_prng_key,\
                 use_bias_q_sa=use_bias_q_sa_dec,\
                 use_bias_k_sa=use_bias_k_sa_dec,\
                 use_bias_v_sa=use_bias_v_sa_dec,\
@@ -513,9 +547,9 @@ class EDTransformer(nnx.Module):
                 param_init=param_init_dec,\
             )
             
-
-        self.encoder_blocks = create_encoder(rngs.params(L_enc))
-        self.decoder_blocks = create_decoder(rngs.params(L_dec))
+        jprngkeys = jax.random.split(k4, L_enc + L_dec)
+        self.encoder_blocks = create_encoder(jprngkeys[:L_enc])
+        self.decoder_blocks = create_decoder(jprngkeys[L_enc:])
 
         self.matrix_softmax_f = matrix_softmax_f
         return
@@ -644,7 +678,7 @@ class EDTransformer(nnx.Module):
         P_NvXlx = self.matrix_softmax_f(self.Wu_NvXde @ X_deXlx)
         return P_NvXlx
 
-    
+
     @staticmethod
     def train(\
         model : "EDTransformer",\
@@ -766,7 +800,7 @@ class EDTransformer(nnx.Module):
             inp : int,\
         ) -> tuple[tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix], Any]:
             model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks = carry
-            (model, optimizer), to_acc \
+            (model, optimizer, _), to_acc \
                 = jax.lax.scan(\
                     f=process_data,\
                     init=(model, optimizer, attn_masks),\
@@ -776,8 +810,6 @@ class EDTransformer(nnx.Module):
 
         attn_masks = (Mask_enc, Mask_dec_sa, Mask_dec_ca)
         init_data = (model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks)
-        final_model, _ = jax.lax.scan(f=process_epoch, init=init_data, xs=jnp.arange(n_epochs))
+        (final_model, *_), _ = jax.lax.scan(f=process_epoch, init=init_data, xs=jnp.arange(n_epochs))
         return final_model
-
-
 ##END_CLASS

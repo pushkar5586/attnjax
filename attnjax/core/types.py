@@ -5,6 +5,8 @@ from flax import nnx
 from collections.abc import Callable
 
 
+JAX_PRNG_KEY = jax.Array
+
 Vector = jax.Array
 Matrix = jax.Array
 Tensor3D = jax.Array

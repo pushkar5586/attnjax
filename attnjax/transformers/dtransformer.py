@@ -18,7 +18,11 @@ from ..core.mha import (\
 )
 from ..core.layer_norm import LayerNorm
 
+from typing import Optional, Any
 from ..core.types import (\
+    JAX_PRNG_KEY,\
+    Vector,\
+    Matrix,\
     Sequence_t,\
     AttentionMask_t,\
     MatrixSoftmax_t,\
@@ -42,13 +46,17 @@ class _Decoder(nnx.Module):
         d_mlp : int,\
         d_attn_sa : int,\
         d_mid_sa : int,\
-        rngs : nnx.Rngs,\
-        use_bias_q_sa=False, use_bias_k_sa=False, use_bias_v_sa=False, use_bias_o_sa=False,\
-        use_bias_mlp1=False, use_bias_mlp2=False,\
-        act_mlp1 : callable = nnx.gelu,\
-        param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
-        param_init = default_param_init,\
+        jax_prng_key : JAX_PRNG_KEY,\
+        use_bias_q_sa : Optional[bool] = False,\
+        use_bias_k_sa : Optional[bool] = False,\
+        use_bias_v_sa : Optional[bool] = False,\
+        use_bias_o_sa : Optional[bool] = False,\
+        use_bias_mlp1 : Optional[bool] = False,\
+        use_bias_mlp2 : Optional[bool] = False,\
+        act_mlp1 : Optional[callable] = nnx.gelu,\
+        param_dtype : Optional[Any] = jnp.float32,\
+        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initialize the Decoder Block.
 
@@ -74,8 +82,8 @@ class _Decoder(nnx.Module):
                 (int) the dimenion of the key and the query vectors used by the multi-headed self-attention layer
             d_mid_sa:
                 (int) the dimension of the value token-vectors output by each head of the multi-headed self-attention layer.
-            rngs:
-                (nnx.Rngs) is an nnx PRNG generator object. It should contain a stream named `params`.
+            jax_prng_key:
+                (jax.Array) is a jax PRNG key, typically generated using `jax.random.key(<seed>)`.
 
             use_bias_q_sa:
                 (bool) True if a bias term be used to obtain `query` vectors in the multi-headed self-attention layer; else, False.
@@ -110,11 +118,13 @@ class _Decoder(nnx.Module):
                 initializers from ``jax.nn.initializers`` library or to write your custom one.
         """
 
+        jprngkeys = jax.random.split(jax_prng_key, 5)
+
         self.mhsa = MultiHeadedSelfAttention(\
             h=h_sa,\
             d_x=d_e, d_attn=d_attn_sa, d_mid=d_mid_sa,\
             d_out=d_e,\
-            rngs=rngs,\
+            jax_prng_key=jprngkeys[0],\
             use_bias_q=use_bias_q_sa,\
             use_bias_k=use_bias_k_sa,\
             use_bias_v=use_bias_v_sa,\
@@ -126,29 +136,25 @@ class _Decoder(nnx.Module):
 
         self.layer_norm1 = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
         self.layer_norm2 = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
-        def _init_params(rngs, shape):
-            return nnx.Param(param_init(rngs.params(), shape, param_dtype))
+        def _init_params(jax_prng_key, shape):
+            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
         
-        self.Wmlp1_dmlpXde = _init_params(rngs, shape=(d_mlp, d_e))
-        self.bmlp1_dmlp = _init_params(rngs, shape=(d_mlp,)) if use_bias_mlp1\
-                            else Zero(shape=(d_mlp,), dtype=param_dtype)
+        self.Wmlp1_dmlpXde = _init_params(jprngkeys[1], shape=(d_mlp, d_e))
+        self.bmlp1_dmlp = _init_params(jprngkeys[2], shape=(d_mlp,1)) if use_bias_mlp1\
+                            else Zero(shape=(d_mlp,1), dtype=param_dtype)
         self.act_mlp1 = act_mlp1
 
-        self.Wmlp2_deXdmlp = _init_params(rngs, shape=(d_e, d_mlp))
-        self.bmlp2_de = _init_params(rngs, shape=(d_e,)) if use_bias_mlp2\
-                           else Zero(shape=(d_e,), dtype=param_dtype)
+        self.Wmlp2_deXdmlp = _init_params(jprngkeys[3], shape=(d_e, d_mlp))
+        self.bmlp2_de = _init_params(jprngkeys[4], shape=(d_e,1)) if use_bias_mlp2\
+                           else Zero(shape=(d_e,1), dtype=param_dtype)
         
         return
 
@@ -205,44 +211,51 @@ class DTransformer(nnx.Module):
     """
 
     def __init__(self,\
-        rngs : nnx.Rngs,\
+        jax_prng_key : JAX_PRNG_KEY,\
         l_max : int, N_v : int,\
         L_dec : int, d_e : int, \
         #Decoder Layer Arguments:
         h_sa_dec : int,\
-        d_attn_sa_dec : int, d_mid_sa_dec : int,\
+        d_attn_sa_dec : int,\
+        d_mid_sa_dec : int,\
         d_mlp_dec : int,\
-        use_bias_q_sa_dec=False, use_bias_k_sa_dec=False, use_bias_v_sa_dec=False, use_bias_o_sa_dec=False,\
-        use_bias_mlp1_dec=False, use_bias_mlp2_dec=False,\
-        act_mlp1_dec : callable = nnx.gelu,\
-        matrix_softmax_dec : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
-        param_init_dec = default_param_init,\
+        use_bias_q_sa_dec : Optional[bool] = False,\
+        use_bias_k_sa_dec : Optional[bool] = False,\
+        use_bias_v_sa_dec : Optional[bool] = False,\
+        use_bias_o_sa_dec : Optional[bool] = False,\
+        use_bias_mlp1_dec : Optional[bool] = False,\
+        use_bias_mlp2_dec : Optional[bool] = False,\
+        act_mlp1_dec : Optional[callable] = nnx.gelu,\
+        matrix_softmax_dec : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        param_init_dec : Optional[callable] = default_param_init,\
         #Final Layer:
-        matrix_softmax_f : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
+        matrix_softmax_f : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
         #All other params:
-        param_dtype=jnp.float32,\
-        param_init = default_param_init,\
+        param_dtype : Optional[Any] = jnp.float32,\
+        param_init : Optional[callable] = default_param_init,\
     ):
-        r"""Initialize the EDTransformer. 
+        r"""Initialize the DTransformer. 
         Arguments are self-explanatory.
         """
 
-        def _init_params(rngs, shape):
-            return nnx.Param(param_init(rngs.params(), shape, param_dtype))
+        k1, k2, k3, k4 = jax.random.split(jax_prng_key, 4)
 
-        self.We_deXNv   = _init_params(rngs, shape=(d_e, N_v))
-        self.Wp_deXlmax = _init_params(rngs, shape=(d_e, l_max))
-        self.Wu_NvXde   = _init_params(rngs, shape=(N_v, d_e)) ## is set to the transpose of We_deXNv by many.
+        def _init_params(jax_prng_key, shape):
+            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
+
+        self.We_deXNv   = _init_params(k1, shape=(d_e, N_v))
+        self.Wp_deXlmax = _init_params(k2, shape=(d_e, l_max))
+        self.Wu_NvXde   = _init_params(k3, shape=(N_v, d_e)) ## is set to the transpose of We_deXNv by many.
         
         @nnx.vmap(in_axes=(0), out_axes=(0))
-        def create_decoder(prng_key):
+        def create_decoder(jax_prng_key):
             return _Decoder(
                 h_sa=h_sa_dec,\
                 d_e=d_e,\
                 d_mlp=d_mlp_dec,\
                 d_attn_sa=d_attn_sa_dec,\
                 d_mid_sa=d_mid_sa_dec,\
-                rngs=nnx.Rngs(prng_key),\
+                jax_prng_key=jax_prng_key,\
                 use_bias_q_sa=use_bias_q_sa_dec,\
                 use_bias_k_sa=use_bias_k_sa_dec,\
                 use_bias_v_sa=use_bias_v_sa_dec,\
@@ -254,14 +267,13 @@ class DTransformer(nnx.Module):
                 matrix_softmax=matrix_softmax_dec,\
                 param_init=param_init_dec,\
             )
-            
-        self.decoder_blocks = create_decoder(rngs.params(L_dec))
+
+        
+        self.decoder_blocks = create_decoder(jax.random.split(k4, L_dec))
 
         self.layer_norm_f = LayerNorm(\
             d_e=d_e,\
-            rngs=rngs,\
             param_dtype=param_dtype,\
-            param_init=param_init,\
         )
 
         self.matrix_softmax_f = matrix_softmax_f
@@ -345,4 +357,109 @@ class DTransformer(nnx.Module):
         
         P_NvXlx = self.matrix_softmax_f(self.Wu_NvXde @ X_deXlx)
         return P_NvXlx
+
+    @staticmethod
+    def train(\
+        model : "DTransformer",\
+        optimizer : "nnx.Optimizer",\
+        x_tokids_Nxlx : Matrix,\
+        Mask : AttentionMask_t,\
+        n_epochs : int = 1000,\
+    ) -> tuple["DTransformer", Any]:
+        r"""Implementation of the canonical DTraining ``Algorithm 13``
+        presented in the following paper:
+
+            Formal Algorithms for Transformers by Mary Phuong, Marcus Hutter
+            (https://arxiv.org/pdf/2207.09238)
+
+
+        Let the training data be represented as follows: :math:`x_{1:N_{data}}`.
+
+        Args:
+            model:
+                (nnx.Module) A transformer model of type implemented by this DTransformer class.
+            
+            optimizer:
+                (nnx.Optimizer) An nnx.Optimizer to train the model.
+            
+            x_tokids_Nxlx:
+                (jax.Array/Matrix) a Matrix with i-th row (:math:`i \in {1, ..., N}`) denotes the primary sequence
+                from the i-th entry in the training data: :math:`x_{1:N_{data}}`.
+
+                We denote the i-th pair's context sequence by `x_tokids` -- a vector of shape (lx,).
+
+                Here: ``x_tokids`` is the primary sequence: an array of shape (lx,) containing the token ids, i.e., elements
+                in the set :math:`{1, 2, ..., Nv}` where :math:`Nv \in \mathbb{N}` is the
+                size of the vocabulary (i.e., total number of distinct tokens used to tokenize
+                strings like `x`).
+
+                ..note::
+                    Note that if "x" is an actual/real sequence, it is first tokenized
+                    into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
+                    its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
+                    fed as an argument to this transformer.
+
+            Mask:
+                A :math:`lx \times lx`matrix denoting the Attention Mask to be used
+                in the Multi-Headed Self-Attention layer in the Encoder blocks.
+            
+            n_epochs:
+                (int) the number of epochs (see Algorithm 13).
+
+        Returns:
+            (tuple) the input model but with updated parameters along with any other info of interest (such as training loss, etc.)
+        """
+
+        lx = x_tokids_Nxlx.shape[1]
+
+        def loss_to_minimize(\
+            model : "DTransformer",\
+            x_tokids_lx : Vector,\
+            Mask : AttentionMask_t,\
+        ) -> float:
+            P_NvXlx = model.forward(\
+                x_tokids=x_tokids_lx,\
+                Mask=Mask,\
+            )
+            def f(c : tuple[float, Matrix], i : tuple[float, int]) -> tuple[tuple[float, Matrix], float]:
+                lt, P_NvXlx = c
+                xtp1, t = i
+                lt = lt + jnp.log(P_NvXlx[xtp1,t])
+                return (lt, P_NvXlx), lt
+            loglikelihood, _ = jax.lax.scan(\
+                f=f,\
+                init=(0., P_NvXlx),\
+                xs=(x_tokids_lx[1:], jnp.arange(lx-1))\
+            )
+            return -loglikelihood
+
+        val_and_grad_fn = nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False)
+
+        def process_data(\
+            carry : tuple["DTransformer", nnx.Optimizer, tuple[AttentionMask_t, ...]],\
+            inp : tuple[Vector, Vector],\
+        ) -> tuple[tuple["DTransformer", nnx.Optimizer], Any]:
+            model, optimizer, attn_masks = carry
+            x_tokids_lx = inp
+            loss, grads = val_and_grad_fn(model, x_tokids_lx, *attn_masks)
+            optimizer.update(model, grads)
+            return (model, optimizer, attn_masks), loss
+        
+        def process_epoch(\
+            carry : tuple["DTransformer", nnx.Optimizer, Matrix, tuple[AttentionMask_t, ...]],\
+            inp : int,\
+        ) -> tuple[tuple["DTransformer", nnx.Optimizer, Matrix], Any]:
+            model, optimizer, x_tokids_Nxlx, attn_masks = carry
+            (model, optimizer, _), to_acc \
+                = jax.lax.scan(\
+                    f=process_data,\
+                    init=(model, optimizer, attn_masks),\
+                    xs=x_tokids_Nxlx,\
+                )
+            return (model, optimizer, x_tokids_Nxlx, attn_masks), to_acc
+
+        attn_masks = (Mask,)
+        init_data = (model, optimizer, x_tokids_Nxlx, attn_masks)
+        (final_model, *_), _ = jax.lax.scan(f=process_epoch, init=init_data, xs=jnp.arange(n_epochs))
+        return final_model
 ##END_CLASS

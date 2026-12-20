@@ -10,7 +10,9 @@ from flax import nnx
 
 from functools import partial
 
+from typing import Optional, Any
 from .types import (\
+    JAX_PRNG_KEY,\
     Sequence_t,\
     AttentionMask_t,\
     MatrixSoftmax_t,\
@@ -34,13 +36,19 @@ class MultiHeadedAttentionBase(nnx.Module):
 
     def __init__(self,\
         h : int,\
-        d_x : int, d_z : int, d_attn : int, d_mid : int,\
+        d_x : int,\
+        d_z : int,\
+        d_attn : int,\
+        d_mid : int,\
         d_out : int,\
-        rngs : nnx.Rngs,\
-        use_bias_q=False, use_bias_k=False, use_bias_v=False, use_bias_o=False,\
-        param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
-        param_init = default_param_init,\
+        jax_prng_key : JAX_PRNG_KEY,\
+        use_bias_q : Optional[bool] = False,\
+        use_bias_k : Optional[bool] = False,\
+        use_bias_v : Optional[bool] = False,\
+        use_bias_o : Optional[bool] = False,\
+        param_dtype : Optional[Any] = jnp.float32,\
+        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initialize the Multi-Headed Attention Map.
 
@@ -60,8 +68,8 @@ class MultiHeadedAttentionBase(nnx.Module):
                 (int) the dimension of the output token-vectors obtained from each of the Attention heads.
             d_out:
                 (int) the dimension of the output token-vectors obtained after applying this Multi-Headed Attention map.
-            rngs:
-                (nnx.Rngs) is an nnx PRNG generator object. It should contain a stream named `params`.
+            jax_prng_key:
+                (jax.Array) is jax PRNG key generated using `jax.random.key(<seed>)`.
             use_bias_q:
                 (bool) True if a bias term be used to obtain `query` vectors from the token vectors of the primary 
                 sequence in each of the Attention Heads; else, False.
@@ -101,25 +109,28 @@ class MultiHeadedAttentionBase(nnx.Module):
         self.use_bias_v = use_bias_v
         self.use_bias_o = use_bias_o
 
-        def _init_params(rngs, shape):
-            return nnx.Param(param_init(rngs.params(), shape, param_dtype))
 
-        self.Wq_hXdattnXdx = _init_params(rngs, shape=(self.h, self.dattn, self.dx))
-        self.bq_hXdattn    = _init_params(rngs, shape=(self.h, self.dattn)) if self.use_bias_q\
-                                else Zero(shape=(self.h, self.dattn), dtype=param_dtype)
+        jprngkeys = jax.random.split(jax_prng_key, 8)
 
-        self.Wk_hXdattnXdz = _init_params(rngs, shape=(self.h, self.dattn, self.dz))
-        self.bk_hXdattn    = _init_params(rngs, shape=(self.h, self.dattn)) if self.use_bias_k\
-                                else Zero(shape=(self.h, self.dattn), dtype=param_dtype)
+        def _init_params(jax_prng_key, shape):
+            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
 
-        self.Wv_hXdmidXdz  = _init_params(rngs, shape=(self.h, self.dmid, self.dz))
-        self.bv_hXdmid     = _init_params(rngs, shape=(self.h, self.dmid)) if self.use_bias_v\
-                                else Zero(shape=(self.h, self.dmid), dtype=param_dtype)
+        self.Wq_hXdattnXdx = _init_params(jprngkeys[0], shape=(self.h, self.dattn, self.dx))
+        self.bq_hXdattn    = _init_params(jprngkeys[1], shape=(self.h, self.dattn,1)) if self.use_bias_q\
+                                else Zero(shape=(self.h, self.dattn,1), dtype=param_dtype)
+
+        self.Wk_hXdattnXdz = _init_params(jprngkeys[2], shape=(self.h, self.dattn, self.dz))
+        self.bk_hXdattn    = _init_params(jprngkeys[3], shape=(self.h, self.dattn,1)) if self.use_bias_k\
+                                else Zero(shape=(self.h, self.dattn,1), dtype=param_dtype)
+
+        self.Wv_hXdmidXdz  = _init_params(jprngkeys[4], shape=(self.h, self.dmid, self.dz))
+        self.bv_hXdmid     = _init_params(jprngkeys[5], shape=(self.h, self.dmid,1)) if self.use_bias_v\
+                                else Zero(shape=(self.h, self.dmid,1), dtype=param_dtype)
 
         self.dk = self.h*self.dmid
-        self.Wo_doutXdk = _init_params(rngs, shape=(self.dout, self.dk))
-        self.bo_dout    = _init_params(rngs, shape=(self.dout,)) if self.use_bias_v\
-                            else Zero(shape=(self.dout,), dtype=param_dtype)
+        self.Wo_doutXdk = _init_params(jprngkeys[6], shape=(self.dout, self.dk))
+        self.bo_dout    = _init_params(jprngkeys[7], shape=(self.dout,1)) if self.use_bias_o\
+                            else Zero(shape=(self.dout,1), dtype=param_dtype)
 
         self.matrix_softmax_f = matrix_softmax
         return
@@ -128,8 +139,7 @@ class MultiHeadedAttentionBase(nnx.Module):
         X : Sequence_t,\
         Z : Sequence_t,\
         Mask : AttentionMask_t,\
-        #Optional Arguments:
-        V : Sequence_t = None,\
+        V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Multi-Headed Attention Map.
 
@@ -166,7 +176,7 @@ class MultiHeadedAttentionBase(nnx.Module):
 
         Q_hXdattnXlx = self.Wq_hXdattnXdx @ X_dxXlx + self.bq_hXdattn
         K_hXdattnXlz = self.Wk_hXdattnXdz @ Z_dzXlz + self.bk_hXdattn
-        if V_dmidXlz is not None:
+        if V_dmidXlz is None:
             V_hxdmidXlz = self.Wv_hXdmidXdz @ Z_dzXlz + self.bv_hXdmid
         else:
             V_hxdmidXlz = jnp.concatenate([V_dmidXlz[None, :, :] for _ in range(self.h)], axis=0)
@@ -231,8 +241,7 @@ class MultiHeadedSelfAttention(MultiHeadedAttentionBase):
     def __call__(self,\
         X : Sequence_t,\
         Mask = AttentionMask_t,\
-        #Optional Arguments:
-        V : Sequence_t = None,\
+        V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Multi-Headed Self-Attention Map.
 
@@ -270,8 +279,7 @@ class MultiHeadedCrossAttention(MultiHeadedAttentionBase):
         X : Sequence_t,\
         Z : Sequence_t,\
         Mask = AttentionMask_t,\
-        #Optional Arguments:
-        V : Sequence_t = None,\
+        V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Multi-Headed Cross-Attention map.
 
