@@ -14,11 +14,10 @@ from typing import Optional, Any
 from .types import (\
     JAX_PRNG_KEY,\
     Sequence_t,\
-    AttentionMask_t,\
     MatrixSoftmax_t,\
     Zero,\
 )
-
+from .mask import AttentionMaskBase
 
 default_param_init = jax.nn.initializers.lecun_normal()
 
@@ -120,7 +119,7 @@ class AttentionBase(nnx.Module):
     def __call__(self,\
         X : Sequence_t,\
         Z : Sequence_t,\
-        Mask : AttentionMask_t,\
+        Mask : AttentionMaskBase,\
         V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Attention map.
@@ -192,7 +191,7 @@ class SelfAttention(AttentionBase):
 
     def __call__(self, 
         X : Sequence_t,\
-        Mask : AttentionMask_t,\
+        Mask : AttentionMaskBase,\
         V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Self-Attention map.
@@ -224,7 +223,7 @@ class CrossAttention(AttentionBase):
     def __call__(self,\
         X : Sequence_t,\
         Z : Sequence_t,\
-        Mask : AttentionMask_t,\
+        Mask : AttentionMaskBase,\
         V : Optional[Sequence_t] = None,\
     ):
         r"""Apply the Cross-Attention map.

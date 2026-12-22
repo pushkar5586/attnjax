@@ -24,10 +24,10 @@ from ..core.types import (\
     Vector,\
     Matrix,\
     Sequence_t,\
-    AttentionMask_t,\
     MatrixSoftmax_t,\
     Zero,\
 )
+from ..core.mask import AttentionMaskBase
 
 default_param_init = jax.nn.initializers.lecun_normal()
 
@@ -157,7 +157,7 @@ class _Encoder(nnx.Module):
 
     def __call__(self,\
         Z : Sequence_t,\
-        Mask : AttentionMask_t,\
+        Mask : AttentionMaskBase,\
     ):
         r"""Run the Encoder block across a given sequence ``Z`` with Attention mask matrix ``Mask``.
         See the steps 5-8 in `Algorithm 8` of the afore-referred paper.
@@ -287,14 +287,14 @@ class ETransformer(nnx.Module):
     def encoder_fwd_pass(\
         encoder : _Encoder,\
         Z : Sequence_t,\
-        Mask : AttentionMask_t,\
+        Mask : AttentionMaskBase,\
     ):
         Z = encoder(Z=Z, Mask=Mask)
         return Z
 
     def __call__(self,\
         x_tokids : jax.Array,\
-        Mask_enc : AttentionMask_t,\
+        Mask_enc : AttentionMaskBase,\
     ):
         return self.forward(\
             x_tokids=x_tokids,\
@@ -303,7 +303,7 @@ class ETransformer(nnx.Module):
 
     def forward(self,\
         x_tokids : jax.Array,\
-        Mask_enc : AttentionMask_t,\
+        Mask_enc : AttentionMaskBase,\
     ):
         r"""Forward pass of the ETransformer as described in steps 1-12 of ``Algorithm 9``
         presented in the following paper:
@@ -363,7 +363,7 @@ class ETransformer(nnx.Module):
         model : "ETransformer",\
         optimizer : "nnx.Optimizer",\
         x_tokids_Nxlx : Matrix,\
-        Mask_enc : AttentionMask_t,\
+        Mask_enc : AttentionMaskBase,\
         n_epochs : int,\
         p_mask : float,\
         jax_prng_key : jax.Array,\
@@ -439,7 +439,7 @@ class ETransformer(nnx.Module):
         def loss_to_minimize(\
             model : "ETransformer",\
             x_tokids_lx : Vector,\
-            Mask_enc : AttentionMask_t,\
+            Mask_enc : AttentionMaskBase,\
             jax_prng_key : jax.Array,\
         ) -> float:
 
@@ -469,7 +469,7 @@ class ETransformer(nnx.Module):
         val_and_grad_fn = nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False)
 
         def process_data(\
-            carry : tuple["ETransformer", nnx.Optimizer, tuple[AttentionMask_t, ...]],\
+            carry : tuple["ETransformer", nnx.Optimizer, tuple[AttentionMaskBase, ...]],\
             inp : tuple[Vector, Vector, jax.Array, int],\
         ) -> tuple[tuple["ETransformer", nnx.Optimizer], Any]:
             model, optimizer, attn_masks = carry
@@ -479,7 +479,7 @@ class ETransformer(nnx.Module):
             return (model, optimizer, attn_masks), loss
         
         def process_epoch(\
-            carry : tuple["ETransformer", nnx.Optimizer, Matrix, tuple[AttentionMask_t, ...], jax.Array],\
+            carry : tuple["ETransformer", nnx.Optimizer, Matrix, tuple[AttentionMaskBase, ...], jax.Array],\
             inp : int,\
         ) -> tuple[tuple["ETransformer", nnx.Optimizer, Matrix], Any]:
             model, optimizer, x_tokids_Nxlx, attn_masks, jax_prng_key = carry

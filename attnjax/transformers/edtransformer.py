@@ -39,10 +39,11 @@ from ..core.types import (\
     Vector,\
     Matrix,\
     Sequence_t,\
-    AttentionMask_t,\
     MatrixSoftmax_t,\
     Zero,\
 )
+
+from ..core.mask import AttentionMaskBase
 
 default_param_init = jax.nn.initializers.lecun_normal()
 
@@ -172,7 +173,7 @@ class _Encoder(nnx.Module):
 
     def __call__(self,\
         Z : Sequence_t,\
-        Mask : AttentionMask_t,\
+        Mask : AttentionMaskBase,\
     ):
         r"""Run the Encoder block across a given sequence ``Z`` with Attention mask matrix ``Mask``.
         See the steps 5-8 in `Algorithm 8` of the afore-referred paper.
@@ -373,8 +374,8 @@ class _Decoder(nnx.Module):
     def __call__(self,\
         X : Sequence_t,\
         Z : Sequence_t,\
-        Mask_sa : AttentionMask_t,\
-        Mask_ca : AttentionMask_t,\
+        Mask_sa : AttentionMaskBase,\
+        Mask_ca : AttentionMaskBase,\
     ):
         r"""Run the Decoder block across a given sequences ``X`` and ``Z`` with Attention
         mask matrices ``Mask_sa`` and ``Mask_ca``.
@@ -560,7 +561,7 @@ class EDTransformer(nnx.Module):
     def encoder_fwd_pass(\
         encoder : _Encoder,\
         Z : Sequence_t,\
-        Mask : AttentionMask_t,\
+        Mask : AttentionMaskBase,\
     ):
         Z = encoder(Z=Z, Mask=Mask)
         return Z
@@ -571,8 +572,8 @@ class EDTransformer(nnx.Module):
         decoder : _Decoder,\
         X : Sequence_t,\
         Z : Sequence_t,\
-        Mask_sa : AttentionMask_t,\
-        Mask_ca: AttentionMask_t,\
+        Mask_sa : AttentionMaskBase,\
+        Mask_ca: AttentionMaskBase,\
     ):
         X = decoder(X=X, Z=Z, Mask_sa=Mask_sa, Mask_ca=Mask_ca)
         return X
@@ -581,9 +582,9 @@ class EDTransformer(nnx.Module):
     def __call__(self,\
         x_tokids : Vector,\
         z_tokids : Vector,\
-        Mask_enc : AttentionMask_t,\
-        Mask_dec_sa : AttentionMask_t,\
-        Mask_dec_ca : AttentionMask_t,\
+        Mask_enc : AttentionMaskBase,\
+        Mask_dec_sa : AttentionMaskBase,\
+        Mask_dec_ca : AttentionMaskBase,\
     ):
         return self.forward(\
             x_tokids=x_tokids,\
@@ -596,9 +597,9 @@ class EDTransformer(nnx.Module):
     def forward(self,\
         x_tokids : Vector,\
         z_tokids : Vector,\
-        Mask_enc : AttentionMask_t,\
-        Mask_dec_sa : AttentionMask_t,\
-        Mask_dec_ca : AttentionMask_t,\
+        Mask_enc : AttentionMaskBase,\
+        Mask_dec_sa : AttentionMaskBase,\
+        Mask_dec_ca : AttentionMaskBase,\
     ):
         r"""Forward pass of the EDTransformer as described in steps 1-21 of ``Algorithm 8``
         presented in the following paper:
@@ -685,9 +686,9 @@ class EDTransformer(nnx.Module):
         optimizer : "nnx.Optimizer",\
         x_tokids_Nxlx : Matrix,\
         z_tokids_Nxlz : Matrix,\
-        Mask_enc : AttentionMask_t,\
-        Mask_dec_sa : AttentionMask_t,\
-        Mask_dec_ca : AttentionMask_t,\
+        Mask_enc : AttentionMaskBase,\
+        Mask_dec_sa : AttentionMaskBase,\
+        Mask_dec_ca : AttentionMaskBase,\
         n_epochs : int = 1000,\
     ) -> tuple["EDTransformer", Any]:
         r"""Implementation of the canonical EDTraining ``Algorithm 11``
@@ -760,9 +761,9 @@ class EDTransformer(nnx.Module):
             model : "EDTransformer",\
             x_tokids_lx : Vector,\
             z_tokids_lz : Vector,\
-            Mask_enc : AttentionMask_t,\
-            Mask_dec_sa : AttentionMask_t,\
-            Mask_dec_ca : AttentionMask_t,\
+            Mask_enc : AttentionMaskBase,\
+            Mask_dec_sa : AttentionMaskBase,\
+            Mask_dec_ca : AttentionMaskBase,\
         ) -> float:
             P_NvXlx = model.forward(\
                 x_tokids=x_tokids_lx,\
@@ -786,7 +787,7 @@ class EDTransformer(nnx.Module):
         val_and_grad_fn = nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False)
 
         def process_data(\
-            carry : tuple["EDTransformer", nnx.Optimizer, tuple[AttentionMask_t, ...]],\
+            carry : tuple["EDTransformer", nnx.Optimizer, tuple[AttentionMaskBase, ...]],\
             inp : tuple[Vector, Vector],\
         ) -> tuple[tuple["EDTransformer", nnx.Optimizer], Any]:
             model, optimizer, attn_masks = carry
@@ -796,7 +797,7 @@ class EDTransformer(nnx.Module):
             return (model, optimizer, attn_masks), loss
         
         def process_epoch(\
-            carry : tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix, tuple[AttentionMask_t, ...]],\
+            carry : tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix, tuple[AttentionMaskBase, ...]],\
             inp : int,\
         ) -> tuple[tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix], Any]:
             model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks = carry

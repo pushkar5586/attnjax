@@ -9,11 +9,11 @@ JAX_PRNG_KEY = jax.Array
 
 Vector = jax.Array
 Matrix = jax.Array
-Tensor3D = jax.Array
+Tensor = jax.Array
 
 Sequence_t = Matrix
-SequenceBatch_t = Tensor3D
-AttentionMask_t = Matrix
+SequenceBatch_t = Tensor
+AttentionMaskBase = Matrix
 MatrixSoftmax_t = Callable[[Matrix], Matrix]
 
 
