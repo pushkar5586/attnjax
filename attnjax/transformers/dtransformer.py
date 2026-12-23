@@ -196,7 +196,6 @@ class _Decoder(nnx.Module):
     def __call__(self,\
         X : Sequence_t,\
         Mask : AttentionMaskBase,\
-        infer : Optional[bool] = False,\
         kv_cache : Optional[DecoderKVCache] = None,\
     ) -> Sequence_t | tuple[Sequence_t, KVCache]:
         r"""Run the Decoder block across a given sequences ``X`` with Attention
@@ -224,7 +223,7 @@ class _Decoder(nnx.Module):
             :math:`d_e \times l_x` matrix containing the result of applying this Decoder block.
         """
 
-        if not infer:
+        if kv_cache is None:
             #forward pass as in the training mode
             assert(not Mask.isin_infer_mode())
             
@@ -384,7 +383,7 @@ class DTransformer(nnx.Module):
                 X : Sequence_t,\
                 Mask : AttentionMaskBase,\
             ) -> Sequence_t:
-                X = decoder(X=X, Mask=Mask, infer=False)
+                X = decoder(X=X, Mask=Mask)
                 return X
 
             return decoder_fwd_pass
@@ -398,7 +397,7 @@ class DTransformer(nnx.Module):
                 kv_cache : DTransformerKVCache,\
             ) -> tuple[Sequence_t, KVCache]:
                 decoder_kv_cache = kv_cache[decoder.get_id()]
-                X, decoder_kv_cache_updated = decoder(X=X, Mask=Mask, infer=True, kv_cache=decoder_kv_cache)
+                X, decoder_kv_cache_updated = decoder(X=X, Mask=Mask, kv_cache=decoder_kv_cache)
                 kv_cache[decoder.get_id()] = decoder_kv_cache_updated
                 return X, kv_cache
 
@@ -421,7 +420,6 @@ class DTransformer(nnx.Module):
     def forward(self,\
         x_tokids : jax.Array,\
         Mask : AttentionMaskBase,\
-        infer : Optional[bool] = False,\
         kv_cache : Optional[DTransformerKVCache] = None,\
     ) -> Matrix | tuple[Vector, DTransformerKVCache]:
         r"""Forward pass of the DTransformer as described in steps 1-11 of ``Algorithm 10``
@@ -448,17 +446,12 @@ class DTransformer(nnx.Module):
                 obtain the the Attention Mask to be used by the Multi-headed Self-Attention
                 layer in the Decoder blocks.
             
-            infer:
-                (bool) If False, then run the forward pass as in training the model; if True, 
-                then run the forward pass as if generating a sequence from the trained model (possibly starting 
-                from an initial prompt). In this case, a kv_cache helps.
-            
             kv_cache:
                 KV cache that helps speed-up the inference from this transformer model. 
-                If set to `None`, then, no benefits of KV caching are taken (a very unlikely scenario).
+                If set to `None`, we are in training model, else in inference mode.
 
         Returns:
-            When `infer = False or kv_cache is None`:
+            When `kv_cache is None`:
 
                 A matrix P of shape :math:`Nv \times lx \in (0,1)^{Nv \times lx}` representing the 
                 conditional probabilities derived from the primary and context sequences, with the
@@ -471,7 +464,7 @@ class DTransformer(nnx.Module):
                 where "x" is "x_tokids", and :math:`\theta` denotes
                 all the learnable parameters of this DTransformer model.
             
-            When `infer = True and kv_cache is not None`
+            When `kv_cache is not None`:
                 1) A vector P of length :math:`Nv` representing token probabilities:
                 ..math::
                     
@@ -483,7 +476,7 @@ class DTransformer(nnx.Module):
                 2) the updated kv_cache.
         """
 
-        if not infer:
+        if kv_cache is None:
             assert(not Mask.isin_infer_mode())
             lx = x_tokids.shape[0]
             X_lxXde = jax.vmap(\
@@ -505,7 +498,7 @@ class DTransformer(nnx.Module):
             P_NvXlx = self.matrix_softmax_f(self.Wu_NvXde @ X_deXlx)
             return P_NvXlx
         else:
-            # infer == True
+            #in infer mode.
             assert(Mask.isin_infer_mode())
             x_last = x_tokids[-1]
             x_de = self.We_deXNv[:, x_last] + self.Wp_deXlmax[:, len(x_tokids)]
@@ -597,7 +590,7 @@ class DTransformer(nnx.Module):
         def body_fn(inp):
             x, kv_cache, jax_prng_key, i = inp
 
-            p_N, new_kv_cache = self.forward(x_tokids=x, Mask=Mask, infer=True, kv_cache=kv_cache)
+            p_N, new_kv_cache = self.forward(x_tokids=x, Mask=Mask, kv_cache=kv_cache)
             p_N = jnp.where(jnp.isinf(tau),\
                         jnp.full_like(p_N, 1./p_N.shape[0]),\
                         jnp.power(p_N, 1./tau)\
