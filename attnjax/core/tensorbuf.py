@@ -11,13 +11,36 @@ from .types import (\
     Tensor,\
 )
 
+
+
+def alloc_tensor_buf(
+    shape : tuple[int, ...],\
+    init_len : int,\
+    max_len : int,\
+    prealloc : Optional[bool] = True,\
+    dtype : Optional[Type] = jnp.float32,\
+):
+    buff = jnp.empty(\
+        shape=shape+(max_len if prealloc else init_len,),\
+        dtype=dtype\
+    )
+    return TensorBuf(shape=shape, max_len=max_len, prealloc=prealloc, dtype=dtype, buff=buff, curr_ptr=0)
+
+
+
+
 @partial(jax.tree_util.register_dataclass,
             data_fields=['shape', 'max_len', 'prealloc', 'dtype', 'buff', 'curr_ptr'],
             meta_fields=[],
         )
 @dataclasses.dataclass(frozen=True)
 class TensorBuf:
-    r"""
+    r"""Array buffers for KV caches.
+
+    The buffer holds tensors of shape `self.shape`.
+
+    The shape of the member field `self.buff` is `self.shape + (L,)` where `L` is the
+    number of tensors currently stored in the buffer.
     """
 
     shape    : tuple[int, ...]
@@ -26,30 +49,6 @@ class TensorBuf:
     dtype    : Type
     buff     : Tensor
     curr_ptr : int
-
-
-    def __init__(self,\
-        shape : tuple[int, ...],\
-        init_len : int,\
-        max_len : int,\
-        prealloc : Optional[bool] = True,\
-        dtype : Optional[Type] = jnp.float32,\
-    ):
-        r"""
-        """
-
-        self.shape    = shape
-        self.max_len  = max_len
-        self.prealloc = prealloc
-        self.dtype    = dtype
-
-        self.buff = jnp.empty(\
-            shape=self.shape+(self.max_len if self.prealloc else init_len,),\
-            dtype=self.dtype\
-        )
-
-        self.curr_ptr = 0
-        return
 
     def get(self,) -> Tensor:
         assert(self.curr_ptr > 0)
@@ -72,7 +71,7 @@ class TensorBuf:
             value=value, max_len=self.max_len\
         )
         curr_ptr = jnp.minimum(self.curr_ptr+1, self.max_len)
-        return dc_replace(obj=self, buff=buff, curr_ptr=curr_ptr)
+        return dc_replace(self, buff=buff, curr_ptr=curr_ptr)
 
     def add_batch(self, values : Tensor) -> "TensorBuf":
         assert(values.shape[:-1] == self.shape)
@@ -85,14 +84,14 @@ class TensorBuf:
         return self.curr_ptr == 0
 
     def reset(self,) -> "TensorBuf":
-        return dc_replace(obj=self, curr_ptr=0)
+        return dc_replace(self, curr_ptr=0)
 
     @staticmethod
     def _update_buff(buff, curr_ptr, value, max_len):
         return jax.lax.cond(\
             curr_ptr == max_len,\
             lambda b: jnp.roll(a=b, shift=-1, axis=-1).at[..., -1].set(value),
-            lambda b: b[..., curr_ptr].set(value),
+            lambda b: b.at[..., curr_ptr].set(value),
             buff,\
         )
 
