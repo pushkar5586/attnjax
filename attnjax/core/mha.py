@@ -23,6 +23,7 @@ from .types import (\
     Matrix,\
     Tensor,\
 )
+from .tensorbuf import TensorBuf
 from .kv_cache import KVCache
 from .mask import AttentionMaskBase
 
@@ -440,13 +441,18 @@ class MultiHeadedCrossAttention(MultiHeadedAttentionBase):
 #------------------------------------------------------
 
 @partial(jax.tree_util.register_dataclass,
-            data_fields=["buff_K_hXdattnXlz", "buff_V_hxdmidXlz", "curr_ptr"],
-            meta_fields=['max_buffer_size', 'prealloc_cache', "is_Z_static", "h", "dattn", "dmid", "dtype"],
+            data_fields=["buff_K_hXdattnXlz", "buff_V_hxdmidXlz"],
+            meta_fields=["is_Z_static"],
         )
 @dataclasses.dataclass(frozen=True)
 class KVCacheMHA(KVCache):
     r"""KV Cache for Multi-Headed Attention.
     """
+
+    buff_K_hXdattnXlz : TensorBuf
+    buff_V_hxdmidXlz : TensorBuf
+
+    is_Z_static : bool
 
     def __init__(self,\
         init_buffer_size : int,\
@@ -464,94 +470,33 @@ class KVCacheMHA(KVCache):
 
         assert(init_buffer_size <= max_buffer_size)
 
-        self.max_buffer_size = max_buffer_size
-        self.prealloc_cache = prealloc_cache
         self.is_Z_static = is_Z_static
-        self.h = h
-        self.dattn = d_attn
-        self.dmid =d_mid
-        self.dtype = dtype
 
-        # allocate buffers for keys and values (K_hXdattnXlz, V_hxdmidXlz)
-        if self.prealloc_cache:
-            self.buff_K_hXdattnXlz = jnp.empty((self.h, self.dattn, self.max_buffer_size), dtype=self.dtype)
-            self.buff_V_hxdmidXlz  = jnp.empty((self.h, self.dmid, self.max_buffer_size), dtype=self.dtype)
-        else:
-            self.buff_K_hXdattnXlz = jnp.empty((self.h, self.dattn, init_buffer_size), dtype=self.dtype)
-            self.buff_V_hxdmidXlz  = jnp.empty((self.h, self.dmid, init_buffer_size), dtype=self.dtype)
-        #END_IF
-
-        # curr_ptr points to the location where a new entry to the cache is to be made in the buffers.
-        self.curr_ptr = 0
+        self.buff_K_hXdattnXlz = TensorBuf(shape=(h, d_attn),\
+            init_len=init_buffer_size, max_len=max_buffer_size,\
+            prealloc=prealloc_cache, dtype=dtype,\
+        )
+        self.buff_V_hxdmidXlz = TensorBuf(shape=(h, d_mid),\
+            init_len=init_buffer_size, max_len=max_buffer_size,\
+            prealloc=prealloc_cache, dtype=dtype,\
+        )
         return
 
     def is_empty(self,) -> bool:
-        return self.curr_ptr == 0
+        return self.buff_K_hXdattnXlz.is_empty() and self.buff_V_hxdmidXlz.is_empty()
 
     def get(self, **kwargs) -> tuple[Tensor, Tensor]:
-        r"""
-        """
-        assert(self.curr_ptr > 0)
-        K = self.buff_K_hXdattnXlz[:, :, :(self.curr_ptr)]
-        V = self.buff_V_hxdmidXlz[:, :, :(self.curr_ptr)]
-        return K, V
+        return self.buff_K_hXdattnXlz.get(), self.buff_V_hxdmidXlz.get()
 
     def add(self, key : Matrix, value : Matrix, **kwargs) -> "KVCacheMHA":
-        r"""
-        """
-        key_hxdattn = key
-        value_hxdmid = value
-
-        buff_K_hXdattnXlz = self.buff_K_hXdattnXlz
-        buff_V_hxdmidXlz = self.buff_V_hxdmidXlz
-
-        if not self.prealloc_cache:
-            # check if we need to grow the buffer allocation.
-            if self.curr_ptr == self.buff_K_hXdattnXlz.shape[-1]\
-                and self.buff_K_hXdattnXlz.shape[-1] < self.max_buffer_size:
-                buff_K_hXdattnXlz = jnp.concatenate([\
-                    buff_K_hXdattnXlz, jnp.zeros(shape=(self.h,self.dattn,1), dtype=self.dtype)\
-                ], axis=-1)
-                buff_V_hxdmidXlz = jnp.concatenate([\
-                    buff_V_hxdmidXlz, jnp.zeros(shape=(self.h,self.dmid,1), dtype=self.dtype)\
-                ], axis=-1)
-
-        buff_K_hXdattnXlz = KVCacheMHA._update_buff(\
-            buff=buff_K_hXdattnXlz,\
-            curr_ptr=self.curr_ptr,\
-            key_or_value=key_hxdattn,\
-            max_len=self.max_buffer_size\
-        )
-
-        buff_V_hxdmidXlz = KVCacheMHA._update_buff(\
-            buff=buff_V_hxdmidXlz,\
-            curr_ptr=self.curr_ptr,\
-            key_or_value=value_hxdmid,\
-            max_len=self.max_buffer_size\
-        )
-        
-        curr_ptr = jnp.where(\
-            self.curr_ptr == self.max_buffer_size,\
-            self.curr_ptr,\
-            self.curr_ptr+1,\
-        )
         return dc_replace(obj=self,\
-                    buff_K_hXdattnXlz=buff_K_hXdattnXlz,\
-                    buff_V_hxdmidXlz=buff_V_hxdmidXlz,\
-                    curr_ptr=curr_ptr\
-                )
+            buff_K_hXdattnXlz=self.buff_K_hXdattnXlz.add(value=key),\
+            buff_V_hxdmidXlz=self.buff_V_hxdmidXlz.add(value=value),\
+        )
 
     def reset(self, **kwargs) -> "KVCacheMHA":
-        r"""
-        """
-        return dc_replace(obj=self, curr_ptr=0)
-
-    @staticmethod
-    def _update_buff(buff, curr_ptr, key_or_value, max_len):
-        return jax.lax.cond(\
-            curr_ptr == max_len,\
-            lambda b: jnp.roll(a=b, shift=-1, axis=-1).at[:, :, -1].set(key_or_value),
-            lambda b: b[:, :, curr_ptr].set(key_or_value),
-            buff,\
+        return dc_replace(obj=self,\
+            buff_K_hXdattnXlz=self.buff_K_hXdattnXlz.reset(),\
+            buff_V_hxdmidXlz=self.buff_V_hxdmidXlz.reset(),\
         )
 #END_CLASS

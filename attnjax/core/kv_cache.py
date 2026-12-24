@@ -11,7 +11,7 @@ from .types import (\
 )
 
 @partial(jax.tree_util.register_dataclass,
-            data_fields=['max_buffer_size', 'prealloc_cache'],
+            data_fields=[],
             meta_fields=[],
         )
 @dataclasses.dataclass(frozen=True)
@@ -31,9 +31,6 @@ class KVCache(ABC):
         ):
         r"""
         """
-
-        self.max_buffer_size = max_buffer_size
-        self.prealloc_cache = prealloc_cache
 
         raise NotImplementedError
 

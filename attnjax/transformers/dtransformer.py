@@ -220,7 +220,14 @@ class _Decoder(nnx.Module):
                 id of the constituent Attention/Multi-Headed Attention blocks.
             
         Returns:
-            :math:`d_e \times l_x` matrix containing the result of applying this Decoder block.
+            When `kv_cache is None`:
+                :math:`d_e \times l_x` matrix containing the result of applying this Decoder block.
+
+            When `kv_cache is not None`:
+                :math:`d_e \times 1` , that is, the last column of the :math:`d_e \times l_x` 
+                containing the result of applying this Decoder block.
+
+                And, the updated kv_cache. 
         """
 
         if kv_cache is None:

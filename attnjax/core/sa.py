@@ -13,7 +13,7 @@ from dataclasses import replace as dc_replace
 
 from functools import partial
 
-from typing import Optional, Any
+from typing import Optional, Any, Type
 from .types import (\
     JAX_PRNG_KEY,\
     Sequence_t,\
@@ -21,7 +21,9 @@ from .types import (\
     Zero,\
     Vector,\
     Matrix,\
+    Tensor,\
 )
+from .tensorbuf import TensorBuf
 from .kv_cache import KVCache
 from .mask import AttentionMaskBase
 
@@ -371,13 +373,19 @@ class CrossAttention(AttentionBase):
 #------------------------------------------------------
 
 @partial(jax.tree_util.register_dataclass,
-            data_fields=["buff_K_dattnXlz", "buff_V_doutXlz", "curr_ptr"],
-            meta_fields=['max_buffer_size', 'prealloc_cache', "is_Z_static", "dattn", "dout", "dtype"],
+            data_fields=["buff_K_dattnXlz", "buff_V_doutXlz"],
+            meta_fields=["is_Z_static"],
         )
 @dataclasses.dataclass(frozen=True)
 class KVCacheSA(KVCache):
     r"""KV Cache for Single Attention
     """
+
+    buff_K_dattnXlz : TensorBuf
+    buff_V_doutXlz  : TensorBuf
+
+    is_Z_static     : bool
+
 
     def __init__(self,\
         init_buffer_size : int,\
@@ -387,100 +395,40 @@ class KVCacheSA(KVCache):
         is_Z_static : bool,\
         d_attn : int,\
         d_out : int,\
-        dtype : Any = jnp.float32,\
+        dtype : Type = jnp.float32,\
     ):
         r"""
         """
 
         assert(init_buffer_size <= max_buffer_size)
 
-        self.max_buffer_size = max_buffer_size
-        self.prealloc_cache = prealloc_cache
         self.is_Z_static = is_Z_static
-        self.dattn = d_attn
-        self.dout =d_out
-        self.dtype = dtype
-
-        # allocate buffers for keys and values (K_dattnXlz, V_doutXlz)
-        if self.prealloc_cache:
-            self.buff_K_dattnXlz = jnp.empty((self.dattn, self.max_buffer_size), dtype=self.dtype)
-            self.buff_V_doutXlz  = jnp.empty((self.dout, self.max_buffer_size), dtype=self.dtype)
-        else:
-            self.buff_K_dattnXlz = jnp.empty((self.dattn, init_buffer_size), dtype=self.dtype)
-            self.buff_V_doutXlz  = jnp.empty((self.dout, init_buffer_size), dtype=self.dtype)
-        #END_IF
-
-        # curr_ptr points to the location where a new entry to the cache is to be made in the buffers.
-        self.curr_ptr = 0
+        
+        self.buff_K_dattnXlz = TensorBuf(shape=(d_attn,),\
+            init_len=init_buffer_size, max_len=max_buffer_size,\
+            prealloc=prealloc_cache, dtype=dtype,\
+        )
+        self.buff_V_doutXlz = TensorBuf(shape=(d_out,),\
+            init_len=init_buffer_size, max_len=max_buffer_size,\
+            prealloc=prealloc_cache, dtype=dtype,\
+        )
         return
 
     def is_empty(self,) -> bool:
-        return self.curr_ptr == 0
+        return self.buff_K_dattnXlz.is_empty() and self.buff_V_doutXlz.is_empty()
 
     def get(self, **kwargs) -> tuple[Matrix, Matrix]:
-        r"""
-        """
-        assert(self.curr_ptr > 0)
-        K = self.buff_K_dattnXlz[:, :(self.curr_ptr)]
-        V = self.buff_V_doutXlz[:, :(self.curr_ptr)]
-        return K, V
+        return self.buff_K_dattnXlz.get(), self.buff_V_doutXlz.get()
 
     def add(self, key : Vector, value : Vector, **kwargs) -> "KVCacheSA":
-        r"""
-        """
-        key_dattn = key
-        value_dout = value
-
-        buff_K_dattnXlz = self.buff_K_dattnXlz
-        buff_V_doutXlz = self.buff_V_doutXlz
-
-        if not self.prealloc_cache:
-            # check if we need to grow the buffer allocation.
-            if self.curr_ptr == self.buff_K_dattnXlz.shape[-1]\
-                and self.buff_K_dattnXlz.shape[-1] < self.max_buffer_size:
-                buff_K_dattnXlz = jnp.concatenate([\
-                    buff_K_dattnXlz, jnp.zeros(shape=(self.dattn,1), dtype=self.dtype)\
-                ], axis=-1)
-                buff_V_doutXlz = jnp.concatenate([\
-                    buff_V_doutXlz, jnp.zeros(shape=(self.dout,1), dtype=self.dtype)\
-                ], axis=-1)
-
-        buff_K_dattnXlz = KVCacheSA._update_buff(\
-            buff=buff_K_dattnXlz,\
-            curr_ptr=self.curr_ptr,\
-            key_or_value=key_dattn,\
-            max_len=self.max_buffer_size\
-        )
-
-        buff_V_doutXlz = KVCacheSA._update_buff(\
-            buff=buff_V_doutXlz,\
-            curr_ptr=self.curr_ptr,\
-            key_or_value=value_dout,\
-            max_len=self.max_buffer_size\
-        )
-        
-        curr_ptr = jnp.where(\
-            self.curr_ptr == self.max_buffer_size,\
-            self.curr_ptr,\
-            self.curr_ptr+1,\
-        )
         return dc_replace(obj=self,\
-                    buff_K_hXdattnXlz=buff_K_dattnXlz,\
-                    buff_V_hxdmidXlz=buff_V_doutXlz,\
-                    curr_ptr=curr_ptr\
-                )
+            buff_K_dattnXlz=self.buff_K_dattnXlz.add(value=key),\
+            buff_V_doutXlz=self.buff_V_doutXlz.add(value=value),\
+        )
 
     def reset(self, **kwargs) -> "KVCacheSA":
-        r"""
-        """
-        return dc_replace(obj=self, curr_ptr=0)
-
-    @staticmethod
-    def _update_buff(buff, curr_ptr, key_or_value, max_len):
-        return jax.lax.cond(\
-            curr_ptr == max_len,\
-            lambda b: jnp.roll(a=b, shift=-1, axis=-1).at[:, -1].set(key_or_value),
-            lambda b: b[:, curr_ptr].set(key_or_value),
-            buff,\
+        return dc_replace(obj=self,\
+            buff_K_dattnXlz=self.buff_K_dattnXlz.reset(),\
+            buff_V_doutXlz=self.buff_V_doutXlz.reset(),\
         )
 #END_CLASS
