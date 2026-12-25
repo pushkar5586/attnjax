@@ -29,43 +29,6 @@ from time import time
 from pprint import pprint
 
 
-"""
-from attnjax.core.layer_norm import LayerNorm
-
-layer_norm = LayerNorm(d_e=10, param_dtype=jnp.float32)
-x = jnp.arange(10)
-print(x)
-print(layer_norm(x))
-
-print( (x - jnp.mean(x)) / jnp.std(x) )
-"""
-
-"""
-from attnjax.core.mask import FullAttentionMask
-famask = FullAttentionMask(infer=False)
-pprint(famask)
-famask = famask.set_infer_mode(True)
-pprint(famask)
-Z = jnp.arange(10).reshape(5,2)
-print(Z)
-print(famask.apply(S_mXn=Z[:,-1][:, None]))
-"""
-
-"""
-from attnjax.core.mask import CausalSequenceAttentionMask
-camask = CausalSequenceAttentionMask(infer=False)
-pprint(camask)
-camask = camask.set_infer_mode(False)
-pprint(camask)
-Z = jnp.arange(10).reshape(2,5)
-print(Z)
-print(camask.apply(S_mXn=Z))
-
-
-
-exit(0)
-"""
-
 #from attnjax.utils.checks import jaxassert
 #i = 9
 #assert(i < 4)
@@ -75,10 +38,10 @@ from attnjax.core.mask import CausalSequenceAttentionMask, FullAttentionMask
 
 seed = 1
 
-d_x = 25
-d_z = 25
-d_attn = 5
-d_out = 5
+d_x = 5
+d_z = 5
+d_attn = 2
+d_out = 3
 
 sa = AttentionBase(
     d_x=d_x,\
@@ -95,11 +58,11 @@ sa = AttentionBase(
 #pprint(sa)
 
 
-L = 10000
+L = 7
 X = jnp.arange(L*d_x).reshape((d_x, L))
 Z = jnp.arange(L*d_x).reshape((d_z, L))
 
-is_Z_static = True
+is_Z_static = False
 
 famask = FullAttentionMask(infer=False)
 camask = CausalSequenceAttentionMask(infer=False)
@@ -130,7 +93,7 @@ print('-----------------------------------------------')
 
 
 
-kv_cache = sa.init_kv_cache(init_buffer_size=L, max_buffer_size=L, prealloc_cache=True, is_Z_static=is_Z_static)
+kv_cache = sa.init_kv_cache(init_buffer_size=L, max_buffer_size=2*L, prealloc_cache=True, is_Z_static=is_Z_static)
 
 if False:
     if is_Z_static:
@@ -163,9 +126,10 @@ else:
     mask = camask.set_infer_mode(True)
     infer_V_doutXL = jnp.full_like(V_doutXL, fill_value=0.)
     for i in range(X.shape[-1]):
-        #print("i = ", i)
+    #for i in range(2):
+        print("i = ", i)
         (sa, kv_cache, mask, Z), infer_V_doutX1 = body_fn((sa, kv_cache, mask, Z), X[..., i])
-        infer_V_doutXL = infer_V_doutXL.at[...,i].set(infer_V_doutX1[:, 0])
+        infer_V_doutXL = infer_V_doutXL.at[...,i].set(infer_V_doutX1)
 print('-----------------------------------------------')
 
 print("infer_V_doutXL.shape: ", infer_V_doutXL.shape)

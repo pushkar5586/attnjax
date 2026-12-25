@@ -27,7 +27,10 @@ from .types import (\
 )
 from .tensorbuf import TensorBuf, alloc_tensor_buf
 from .kv_cache import KVCache
-from .mask import AttentionMaskBase
+from .mask import (\
+    AttentionMaskBase,\
+    CausalSequenceAttentionMask,\
+)
 
 default_param_init = jax.nn.initializers.lecun_normal()
 
@@ -153,7 +156,12 @@ class AttentionBase(nnx.Module):
         Z : Sequence_t,\
         V : Optional[Sequence_t] = None,\
         kv_cache : Optional["KVCacheSA"] = None,\
-    ) -> tuple[Matrix | ColumnVector, tuple[Matrix, int], tuple[Matrix, int], "KVCacheSA"]:
+    ) -> tuple[\
+        Matrix | ColumnVector,\
+        Matrix | tuple[Matrix, int],\
+        Matrix | tuple[Matrix, int],\
+        "KVCacheSA"\
+    ]:
         r"""Get Query, Key and Value tensors.
 
         Args:
@@ -180,17 +188,19 @@ class AttentionBase(nnx.Module):
                 `None` when running the attention in training mode; else `not None` when in inference mode.
         """
 
+        def _get_kv(Z_dzXlz, V_doutXlz):
+            K_dattnXlz = self.Wk_dattnXdz @ Z_dzXlz + self.bk_dattnX1
+            if V_doutXlz is None:
+                V_doutXlz = self.Wv_doutXdz @ Z_dzXlz + self.bv_doutX1
+            return K_dattnXlz, V_doutXlz
+
         if kv_cache is None:
             X_dxXlx = X
             Z_dzXlz = Z
             V_doutXlz = V
         
             Q_dattnXlx = self.Wq_dattnXdx @ X_dxXlx + self.bq_dattnX1
-            K_dattnXlz = self.Wk_dattnXdz @ Z_dzXlz + self.bk_dattnX1
-
-            if V_doutXlz is None:
-                V_doutXlz = self.Wv_doutXdz @ Z_dzXlz + self.bv_doutX1
-
+            K_dattnXlz, V_doutXlz = _get_kv(Z_dzXlz=Z_dzXlz, V_doutXlz=V_doutXlz)
             return Q_dattnXlx, K_dattnXlz, V_doutXlz, None
         else:
             # in inference mode.
@@ -200,27 +210,21 @@ class AttentionBase(nnx.Module):
             # handled in the current code of the KV cache, but a static Z needs a different handling as its keys and values do not 
             # change across the consecutive steps of the autoregressive generation of a sampled sequence.
 
-            def _init_empty_cache(kv_cache : "KVCacheSA"):
+            def _init_empty_cache(kv_cache : "KVCacheSA") -> "KVCacheSA":
                 # 1. compute the keys and values for the Z sequence
                 Z_dzXlz = Z
                 V_doutXlz = V
-
-                K_dattnXlz = self.Wk_dattnXdz @ Z_dzXlz + self.bk_dattnX1
-                if V_doutXlz is None:
-                    V_doutXlz = self.Wv_doutXdz @ Z_dzXlz + self.bv_doutX1
-                
+                K_dattnXlz, V_doutXlz = _get_kv(Z_dzXlz=Z_dzXlz, V_doutXlz=V_doutXlz)
                 #2. store them in the cache
                 kv_cache = kv_cache.add_batch(keys=K_dattnXlz, values=V_doutXlz)
                 return kv_cache
 
-            def _update_cache(kv_cache: "KVCacheSA"):
+            def _update_cache(kv_cache: "KVCacheSA") -> "KVCacheSA":
                 jaxassert(Z.shape[1]==1)
+                if V is not None: jaxassert(V.shape[1] == 1)
                 Z_dzX1 = Z
-                K_dattnX1 = self.Wk_dattnXdz @ Z_dzX1 + self.bk_dattnX1
-                if V is None:
-                    V_doutX1 = self.Wv_doutXdz @ Z_dzX1 + self.bv_doutX1
-                #END_IF
-
+                V_doutX1 = V
+                K_dattnX1, V_doutX1 = _get_kv(Z_dzXlz=Z_dzX1, V_doutXlz=V_doutX1)
                 # let's also udpdate the kv cache
                 kv_cache = kv_cache.add(key=K_dattnX1[:, 0], value=V_doutX1[:, 0])
                 return kv_cache
@@ -299,27 +303,36 @@ class AttentionBase(nnx.Module):
         if kv_cache is None:
             jaxassert( not Mask.isin_infer_mode() )
             Q, K, V, _ = self._get_QKV(X=X, Z=Z, V=V)
-
-            Q_dattnXlx = Q
-            K_dattnXlz = K
-            V_doutXlz  = V
-    
-            S_lzXlx = K_dattnXlz.T @ Q_dattnXlx
-            S_lzXlx = Mask.apply(S_mXn=S_lzXlx)
-            S_lzXlx /= jnp.sqrt(self.dattn)
-    
-            softmax_logits_lzXlx = self.matrix_softmax_f(S_lzXlx)
-            Vtilda_doutXlx = V_doutXlz @ softmax_logits_lzXlx
-            return Vtilda_doutXlx
         else:
             jaxassert( Mask.isin_infer_mode() )
-            q, (K, Kcptr), (V, Vcptr), kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
-            s = K.T @ q / jnp.sqrt(self.dattn)
-            m = jnp.fromfunction(lambda i, j: jnp.where(i < Kcptr, 1, -jnp.inf), shape=s.shape)
-            s = jnp.where(jnp.isneginf(m), m, s) # can't simply do s = s * m since 0 * -jnp.inf = nan instead of -jnp.inf that we want.
-            softmax_logits_lzX1 = self.matrix_softmax_f(s)
-            Vtilda_doutX1 = V @ softmax_logits_lzX1
-            return Vtilda_doutX1, kv_cache
+
+            # **NOTE**
+            # Assert: do not support static Z in kv cache with causal masks.
+            if isinstance(Mask, CausalSequenceAttentionMask):
+                jaxassert(jnp.logical_not(kv_cache.is_Z_static))
+            
+            Q, (K, Kcptr), (V, Vcptr), kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
+
+        Q_dattnXlx = Q
+        K_dattnXlz = K
+        V_doutXlz  = V
+
+        S_lzXlx = K_dattnXlz.T @ Q_dattnXlx / jnp.sqrt(self.dattn)
+
+        if kv_cache is not None:
+            jaxassert(S_lzXlx.shape[1] == 1)
+            M_lzXlx = jnp.fromfunction(lambda i, j: jnp.where(i < Kcptr, 1, -jnp.inf), shape=S_lzXlx.shape)
+            # can't simply do s = s * m since 0 * -jnp.inf = nan instead of -jnp.inf that we want.
+            S_lzXlx = jnp.where(jnp.isneginf(M_lzXlx), M_lzXlx, S_lzXlx) 
+
+        S_lzXlx = Mask.apply(S_mXn=S_lzXlx)
+        softmax_logits_lzXlx = self.matrix_softmax_f(S_lzXlx)
+        Vtilda_doutXlx = V_doutXlz @ softmax_logits_lzXlx
+
+        if kv_cache is None:
+            return Vtilda_doutXlx
+        else:
+            return Vtilda_doutXlx, kv_cache
 
 ##END_CLASS
 

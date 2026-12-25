@@ -104,11 +104,17 @@ class FullAttentionMask(AttentionMaskBase):
     def apply(self, S_mXn : Matrix) -> Matrix:
         # implement the masking logic to be run
         # during training forward passes
-        if not self.infer:
+        def f1(S_mXn):
             return S_mXn
-        else:
+        def f2(S_mXn):
             jaxassert(S_mXn.shape[1] == 1)
             return S_mXn
+        return jax.lax.cond(\
+            jnp.logical_not(self.infer),\
+            f1,
+            f2,
+            S_mXn
+        )
 
 #------------------------------------------------------------------
 
@@ -133,7 +139,7 @@ class CausalSequenceAttentionMask(AttentionMaskBase):
         return CausalSequenceAttentionMask(infer=infer)
     
     def apply(self, S_mXn : Matrix) -> Matrix:
-        if not self.infer:
+        def f1(S_mXn):
             # implement the masking logic to be run
             # during training forward passes
             M_mXn = jnp.fromfunction(\
@@ -141,17 +147,18 @@ class CausalSequenceAttentionMask(AttentionMaskBase):
                 shape=S_mXn.shape\
             )
             return jnp.where(M_mXn, S_mXn, -jnp.inf)
-        else:
+        def f2(S_mXn):
             # implement the masking logic to be run
             # during the kv-cache-enabled inference.
             jaxassert(S_mXn.shape[1] == 1)
             return S_mXn
-        return
 
-
-
-
-
+        return jax.lax.cond(\
+            jnp.logical_not(self.infer),\
+            f1,
+            f2,
+            S_mXn
+        )
 
 
 
