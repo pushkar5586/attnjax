@@ -75,10 +75,10 @@ from attnjax.core.mask import CausalSequenceAttentionMask, FullAttentionMask
 
 seed = 1
 
-d_x = 5
-d_z = 5
-d_attn = 2
-d_out = 2 
+d_x = 25
+d_z = 25
+d_attn = 5
+d_out = 5
 
 sa = AttentionBase(
     d_x=d_x,\
@@ -94,12 +94,8 @@ sa = AttentionBase(
 )
 #pprint(sa)
 
-if False:
-    kv_cache = sa.init_kv_cache(init_buffer_size=5, max_buffer_size=10, prealloc_cache=False, is_Z_static=False)
-    pprint(kv_cache)
 
-
-L = 50
+L = 10000
 X = jnp.arange(L*d_x).reshape((d_x, L))
 Z = jnp.arange(L*d_x).reshape((d_z, L))
 
@@ -150,13 +146,13 @@ if is_Z_static:
         sa, kv_cache, mask, Z = carry
         X = inp
         infer_V_doutX1, kv_cache = sa(X=X[:, None], Z=Z, Mask=mask, kv_cache=kv_cache)
-        return (sa, kv_cache, mask, Z), infer_V_doutX1
+        return (sa, kv_cache, mask, Z), infer_V_doutX1[:, 0]
 else:
     def body_fn(carry, inp):
         sa, kv_cache, mask, Z = carry
         X = inp
         infer_V_doutX1, kv_cache = sa(X=X[:, None], Z=X[:, None], Mask=mask, kv_cache=kv_cache)
-        return (sa, kv_cache, mask, Z), infer_V_doutX1
+        return (sa, kv_cache, mask, Z), infer_V_doutX1[:,0]
 
 print('Infer pass')
 print('-----------------------------------------------')

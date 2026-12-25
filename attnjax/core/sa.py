@@ -316,7 +316,7 @@ class AttentionBase(nnx.Module):
             q, (K, Kcptr), (V, Vcptr), kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
             s = K.T @ q / jnp.sqrt(self.dattn)
             m = jnp.fromfunction(lambda i, j: jnp.where(i < Kcptr, 1, -jnp.inf), shape=s.shape)
-            s = s * m
+            s = jnp.where(jnp.isneginf(m), m, s) # can't simply do s = s * m since 0 * -jnp.inf = nan instead of -jnp.inf that we want.
             softmax_logits_lzX1 = self.matrix_softmax_f(s)
             Vtilda_doutX1 = V @ softmax_logits_lzX1
             return Vtilda_doutX1, kv_cache
