@@ -153,7 +153,7 @@ class AttentionBase(nnx.Module):
         Z : Sequence_t,\
         V : Optional[Sequence_t] = None,\
         kv_cache : Optional["KVCacheSA"] = None,\
-    ) -> tuple[Matrix | ColumnVector, Matrix, Matrix, "KVCacheSA"]:
+    ) -> tuple[Matrix | ColumnVector, tuple[Matrix, int], tuple[Matrix, int], "KVCacheSA"]:
         r"""Get Query, Key and Value tensors.
 
         Args:
@@ -238,14 +238,14 @@ class AttentionBase(nnx.Module):
             )
 
             # get key and value tensors.
-            K_dattnXlz, V_doutXlz = kv_cache.get()
+            (K_dattnXlz, K_cptr), (V_doutXlz, V_cptr) = kv_cache.get()
 
             # get key for the latest token
             jaxassert(X.shape[1] == 1)
             X_dxX1 = X
             Q_dattnX1 = self.Wq_dattnXdx @ X_dxX1 + self.bq_dattnX1
             
-            return Q_dattnX1, K_dattnXlz, V_doutXlz, kv_cache
+            return Q_dattnX1, (K_dattnXlz, K_cptr), (V_doutXlz, V_cptr), kv_cache
         #END_IF
         return
 
@@ -299,25 +299,27 @@ class AttentionBase(nnx.Module):
         if kv_cache is None:
             jaxassert( not Mask.isin_infer_mode() )
             Q, K, V, _ = self._get_QKV(X=X, Z=Z, V=V)
-        else:
-            jaxassert( Mask.isin_infer_mode() )
-            Q, K, V, kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
+
+            Q_dattnXlx = Q
+            K_dattnXlz = K
+            V_doutXlz  = V
     
-        Q_dattnXlx = Q
-        K_dattnXlz = K
-        V_doutXlz  = V
-
-        S_lzXlx = K_dattnXlz.T @ Q_dattnXlx
-        S_lzXlx = Mask.apply(S_mXn=S_lzXlx)
-        S_lzXlx /= jnp.sqrt(self.dattn)
-
-        softmax_logits_lzXlx = self.matrix_softmax_f(S_lzXlx)
-        Vtilda_doutXlx = V_doutXlz @ softmax_logits_lzXlx
-
-        if kv_cache is None:
+            S_lzXlx = K_dattnXlz.T @ Q_dattnXlx
+            S_lzXlx = Mask.apply(S_mXn=S_lzXlx)
+            S_lzXlx /= jnp.sqrt(self.dattn)
+    
+            softmax_logits_lzXlx = self.matrix_softmax_f(S_lzXlx)
+            Vtilda_doutXlx = V_doutXlz @ softmax_logits_lzXlx
             return Vtilda_doutXlx
         else:
-            return Vtilda_doutXlx, kv_cache
+            jaxassert( Mask.isin_infer_mode() )
+            q, (K, Kcptr), (V, Vcptr), kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
+            s = K.T @ q / jnp.sqrt(self.dattn)
+            m = jnp.fromfunction(lambda i, j: jnp.where(i < Kcptr, 1, -jnp.inf), shape=s.shape)
+            s = s * m
+            softmax_logits_lzX1 = self.matrix_softmax_f(s)
+            Vtilda_doutX1 = V @ softmax_logits_lzX1
+            return Vtilda_doutX1, kv_cache
 
 ##END_CLASS
 

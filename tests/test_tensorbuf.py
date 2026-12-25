@@ -18,7 +18,7 @@ from attnjax.core.tensorbuf import alloc_tensor_buf
 from pprint import pprint
 
 tbuf = alloc_tensor_buf(
-    shape=(2,5), init_len=5, max_len=10, prealloc=True, dtype=jnp.float32
+    shape=(2,5), init_len=5, max_len=10, prealloc=False, dtype=jnp.float32
 )
 
 print("tbuf.buff.shape -> ", tbuf.buff.shape)

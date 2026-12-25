@@ -51,9 +51,9 @@ class TensorBuf:
     curr_ptr : int
     prealloc : bool
 
-    def get(self,) -> Tensor:
+    def get(self,) -> tuple[Tensor, int]:
         jaxassert(self.curr_ptr > 0)
-        return self.buff.at[..., :self.curr_ptr].get()
+        return (self.buff, self.curr_ptr)
 
     def add(self, value : Tensor) -> "TensorBuf":
         jaxassert(value.shape == self.shape)

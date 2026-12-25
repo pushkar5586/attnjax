@@ -39,7 +39,7 @@
 | layer_norm.py     | Yes      | Yes      |
 | mask.py           | Yes      | Yes      |
 | types.py          | Yes      | Yes      |
-| sa.py             | Yes      |       |
+| sa.py             | Yes      | Yes      |
 | mha.py       |          |       |
 
 

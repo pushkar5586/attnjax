@@ -42,7 +42,7 @@ from ..core.types import (\
     MatrixSoftmax_t,\
     Zero,\
 )
-from ..core.tensorbuf import TensorBuf
+from ..core.tensorbuf import TensorBuf, alloc_tensor_buf
 from ..core.kv_cache import KVCache
 from ..core.mask import AttentionMaskBase
 
@@ -666,7 +666,7 @@ class EDTransformer(nnx.Module):
                 for d in self.decoder_blocks]\
         ))
         cache.update({
-            'Z' : TensorBuf(shape=(self.de,),\
+            'Z' : alloc_tensor_buf(shape=(self.de,),\
                     init_len=init_buffer_size, max_len=max_buffer_size,\
                     prealloc=prealloc_cache, dtype=self.param_dtype,\
                 )
