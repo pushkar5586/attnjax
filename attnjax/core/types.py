@@ -5,15 +5,15 @@ from flax import nnx
 from collections.abc import Callable
 
 
-JAX_PRNG_KEY = jax.Array
+JAX_PRNG_KEY = jax.Array  # type hint to denote that a certain func arg is a jax PRNG key.
 
-Vector = jax.Array
-Matrix = jax.Array
-Tensor = jax.Array
+Array        = jax.Array          # shape = (n,)
+ColumnVector = jax.Array          # shape = (n,1)
+Matrix       = jax.Array          # shape = (n,m)
+Tensor       = jax.Array          # shape = (n,m,...)
 
 Sequence_t = Matrix
 SequenceBatch_t = Tensor
-AttentionMaskBase = Matrix
 MatrixSoftmax_t = Callable[[Matrix], Matrix]
 
 

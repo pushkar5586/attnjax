@@ -21,3 +21,50 @@
 * **Dropout**: Support for dropout in your two Attention blocks and any of the transformer models.
 
 
+
+<br>
+<br>
+<br>
+
+
+
+# Read and Test 
+
+`core/`
+
+| File              | Read     | Tested |
+| --------          | -------- | -------- |
+| tensorbuf.py      | Yes      | Yes     |
+| kv_cache.py       | Yes      | n/a  (abstract class)  |
+| layer_norm.py     | Yes      | Yes      |
+| mask.py           | Yes      | Yes      |
+| types.py          | Yes      | Yes      |
+| sa.py             | Yes      |       |
+| mha.py       |          |       |
+
+
+
+
+<br>
+
+`utils/`
+
+| File              | Read     | Tested |
+| --------          | -------- | -------- |
+| samplers.py       |          |       |
+
+<br>
+
+`transformers/`
+
+| File              | Read     | Tested |
+| --------          | -------- | -------- |
+| dtransformer.py       |          |       |
+| etransformer.py       |          |       |
+| edtransformer.py       |          |       |
+
+
+
+
+
+

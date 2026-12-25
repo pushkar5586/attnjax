@@ -9,9 +9,9 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 
-from typing import Optional, Any
+from typing import Optional, Any, Type
 from .types import (\
-    Vector,\
+    Array,\
 )
 
 
@@ -28,13 +28,13 @@ class LayerNorm(nnx.Module):
 
     def __init__(self,\
         d_e : int,\
-        param_dtype : Optional[Any] = jnp.float32,\
+        param_dtype : Optional[Type] = jnp.float32,\
     ):
         r"""Initialize a Layer Norm.
 
         Args:
             d_e:
-                (int) the dimention of the activations' vector to be layer-normed.
+                (int) the dimension of the activations' array to be layer-normed.
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters.
         """
@@ -45,12 +45,15 @@ class LayerNorm(nnx.Module):
         self.beta  = nnx.Param(jnp.zeros(self.de, dtype=param_dtype))
         return
 
-    def __call__(self, e : Vector) -> Vector:
-        r"""Apply the Layer norm to a given input vector of shape (d_e,).
+    def __call__(self, e : Array) -> Array:
+        r"""Apply the Layer norm to a given input array of shape (d_e,).
 
         Args:
             e:
-                A vector of shape (d_e,)
+                An array of shape (self.de,)
+        
+        Returns:
+            An array of shape (self.de,)
         """
         m  = jnp.mean(e)
         nu = jnp.sum((e - m)**2) / self.de
@@ -62,7 +65,7 @@ class LayerNorm(nnx.Module):
 class RMSNorm(nnx.Module):
     def __init__(self,\
         d_e : int,\
-        param_dtype=jnp.float32,\
+        param_dtype : Optional[Type] = jnp.float32,\
     ):
         r"""Root-Mean Squar Layer Norm.
 
@@ -70,14 +73,14 @@ class RMSNorm(nnx.Module):
 
         Args:
             d_e:
-                (int) the dimention of the activations' vector to be layer-normed.
+                (int) the dimension of the activations' array to be layer-normed.
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters.
         """
         self.de = d_e
         self.gamma = nnx.Param(jnp.ones(self.de, dtype=param_dtype))
 
-    def __call__(self, e: Vector) -> Vector:
+    def __call__(self, e: Array) -> Array:
         r"""Apply the RMSNorm.
         """
         nu = jnp.sum(e**2) / self.de

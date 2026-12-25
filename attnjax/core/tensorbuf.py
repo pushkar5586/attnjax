@@ -5,6 +5,7 @@ import dataclasses
 from dataclasses import replace as dc_replace
 from functools import partial
 
+from ..utils.checks import jaxassert
 
 from typing import Type, Optional
 from .types import (\
@@ -24,14 +25,14 @@ def alloc_tensor_buf(
         shape=shape+(max_len if prealloc else init_len,),\
         dtype=dtype\
     )
-    return TensorBuf(shape=shape, max_len=max_len, prealloc=prealloc, dtype=dtype, buff=buff, curr_ptr=0)
+    return TensorBuf(shape=shape, max_len=max_len, dtype=dtype, buff=buff, curr_ptr=0, prealloc=prealloc)
 
 
 
 
 @partial(jax.tree_util.register_dataclass,
-            data_fields=['shape', 'max_len', 'prealloc', 'dtype', 'buff', 'curr_ptr'],
-            meta_fields=[],
+            data_fields=['buff', 'curr_ptr'],
+            meta_fields=['shape', 'max_len', 'dtype', 'prealloc'],
         )
 @dataclasses.dataclass(frozen=True)
 class TensorBuf:
@@ -45,40 +46,35 @@ class TensorBuf:
 
     shape    : tuple[int, ...]
     max_len  : int
-    prealloc : bool
     dtype    : Type
     buff     : Tensor
     curr_ptr : int
+    prealloc : bool
 
     def get(self,) -> Tensor:
-        assert(self.curr_ptr > 0)
-        return self.buff[..., :self.curr_ptr]
+        jaxassert(self.curr_ptr > 0)
+        return self.buff.at[..., :self.curr_ptr].get()
 
     def add(self, value : Tensor) -> "TensorBuf":
-        assert(value.shape == self.shape)
+        jaxassert(value.shape == self.shape)
+        if not self.prealloc:
+            if self.curr_ptr == self.buff.shape[-1] and self.buff.shape[-1] < self.max_len:
+                self = TensorBuf._extend_buff(tensorbuf=self, extend_by=1)
 
-        buff = self.buff
-        if not self.prealloc\
-            and self.curr_ptr == buff.shape[-1]\
-            and buff.shape[-1] < self.max_len:
-            buff = jnp.concatenate([\
-                buff,\
-                jnp.zeros(shape=self.shape+(1,), dtype=self.dtype)\
-            ], axis=-1)
-
-        buff = TensorBuf._update_buff(\
-            buff=buff, curr_ptr=self.curr_ptr,\
-            value=value, max_len=self.max_len\
-        )
-        curr_ptr = jnp.minimum(self.curr_ptr+1, self.max_len)
-        return dc_replace(self, buff=buff, curr_ptr=curr_ptr)
+        return TensorBuf._update_buff(tensorbuf=self, value=value)
 
     def add_batch(self, values : Tensor) -> "TensorBuf":
-        assert(values.shape[:-1] == self.shape)
+        jaxassert(values.shape[:-1] == self.shape)
         n_values = values.shape[-1]
-        for i in range(n_values):
-            self = self.add(value=values[..., i])
-        return self
+        if not self.prealloc:
+            for i in range(n_values):
+                self = self.add(value=values[..., i])
+            return self
+        else:
+            def body_fn(slf, value):
+                return slf.add(value=value), None
+            slf, _ = jax.lax.scan(body_fn, init=self, xs=jnp.moveaxis(a=values, source=-1, destination=0))
+        return slf
 
     def is_empty(self, ) -> bool:
         return self.curr_ptr == 0
@@ -87,13 +83,23 @@ class TensorBuf:
         return dc_replace(self, curr_ptr=0)
 
     @staticmethod
-    def _update_buff(buff, curr_ptr, value, max_len):
-        return jax.lax.cond(\
-            curr_ptr == max_len,\
+    def _update_buff(tensorbuf : "TensorBuf", value) -> "TensorBuf":
+        buff = jax.lax.cond(\
+            tensorbuf.curr_ptr == tensorbuf.max_len,\
             lambda b: jnp.roll(a=b, shift=-1, axis=-1).at[..., -1].set(value),
-            lambda b: b.at[..., curr_ptr].set(value),
-            buff,\
+            lambda b: b.at[..., tensorbuf.curr_ptr].set(value),
+            tensorbuf.buff,\
         )
+        curr_ptr = jnp.minimum(tensorbuf.curr_ptr+1, tensorbuf.max_len)
+        return dc_replace(tensorbuf, buff=buff, curr_ptr=curr_ptr)
+
+    @staticmethod
+    def _extend_buff(tensorbuf : "TensorBuf", extend_by : int = 1) -> "TensorBuf":
+        buff = jnp.concatenate([\
+            tensorbuf.buff,\
+            jnp.zeros(shape=tensorbuf.shape+(extend_by,), dtype=tensorbuf.dtype)\
+        ], axis=-1)
+        return dc_replace(tensorbuf, buff=buff)
 
 
 

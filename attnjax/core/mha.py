@@ -23,7 +23,7 @@ from .types import (\
     Matrix,\
     Tensor,\
 )
-from .tensorbuf import TensorBuf
+from .tensorbuf import TensorBuf, alloc_tensor_buf
 from .kv_cache import KVCache
 from .mask import AttentionMaskBase
 
@@ -310,11 +310,13 @@ class MultiHeadedAttentionBase(nnx.Module):
             :math:`d_out \times 1` vector containing the `value` vector returned by applying the
             Multi-Headed Attention map onto the input X and Z sequences. And, the updated KV cache.
         """
-
+        
         if kv_cache is None:
-            K, Q, V, _ = self._get_QKV(X=X, Z=Z, V=V)
+            assert( not Mask.isin_infer_mode() )
+            Q, K, V, _ = self._get_QKV(X=X, Z=Z, V=V)
         else:
-            K, Q, V, kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
+            assert( Mask.isin_infer_mode() )
+            Q, K, V, kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
 
 
         Q_hXdattnXlx = Q
@@ -472,11 +474,11 @@ class KVCacheMHA(KVCache):
 
         self.is_Z_static = is_Z_static
 
-        self.buff_K_hXdattnXlz = TensorBuf(shape=(h, d_attn),\
+        self.buff_K_hXdattnXlz = alloc_tensor_buf(shape=(h, d_attn),\
             init_len=init_buffer_size, max_len=max_buffer_size,\
             prealloc=prealloc_cache, dtype=dtype,\
         )
-        self.buff_V_hxdmidXlz = TensorBuf(shape=(h, d_mid),\
+        self.buff_V_hxdmidXlz = alloc_tensor_buf(shape=(h, d_mid),\
             init_len=init_buffer_size, max_len=max_buffer_size,\
             prealloc=prealloc_cache, dtype=dtype,\
         )

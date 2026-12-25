@@ -13,17 +13,19 @@ from dataclasses import replace as dc_replace
 
 from functools import partial
 
-from typing import Optional, Any, Type
+from ..utils.checks import jaxassert
+
+from typing import Optional, Type, Callable
 from .types import (\
     JAX_PRNG_KEY,\
     Sequence_t,\
     MatrixSoftmax_t,\
     Zero,\
-    Vector,\
+    Array,\
+    ColumnVector,\
     Matrix,\
-    Tensor,\
 )
-from .tensorbuf import TensorBuf
+from .tensorbuf import TensorBuf, alloc_tensor_buf
 from .kv_cache import KVCache
 from .mask import AttentionMaskBase
 
@@ -50,11 +52,11 @@ class AttentionBase(nnx.Module):
         use_bias_q : Optional[bool] = False,\
         use_bias_k : Optional[bool] = False,\
         use_bias_v : Optional[bool] = False,\
-        param_dtype : Optional[Any] = jnp.float32,\
+        param_dtype : Optional[Type] = jnp.float32,\
         matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
-        param_init : Optional[callable] = default_param_init,\
+        param_init : Optional[Callable] = default_param_init,\
     ):
-        r"""Initilize an Attention Map.
+        r"""Initilize a Single Attention Map.
 
         Args:
             d_x:
@@ -64,7 +66,7 @@ class AttentionBase(nnx.Module):
                 (Note: In case of self-attention, Z is the same as X.)
             d_attn:
                 (int) the dimenion of the key and the query vectors obtained from, respectively, the primary
-                and the context sequences. This is is the dimension of the space in which the input token-vectors
+                and the context sequences. This is the dimension of the space in which the input token-vectors
                 are projected and their similarity ascertained.
             d_out:
                 (int) the dimension of the output token-vectors obtained after applying this Attention map.
@@ -108,19 +110,19 @@ class AttentionBase(nnx.Module):
 
         k1, k2, k3, k4, k5, k6 = jax.random.split(jax_prng_key, 6)
 
-        def _init_params(jax_prng_key, shape):
-            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
+        def _init_params(jax_prng_key, shape, dtype=self.param_dtype):
+            return nnx.Param(param_init(jax_prng_key, shape, dtype))
         
         self.Wq_dattnXdx = _init_params(k1, shape=(self.dattn, self.dx))
-        self.bq_dattnX1    = _init_params(k2, shape=(self.dattn,1)) if self.use_bias_q\
+        self.bq_dattnX1  = _init_params(k2, shape=(self.dattn,1)) if self.use_bias_q\
                             else Zero(shape=(self.dattn,1), dtype=self.param_dtype)
 
         self.Wk_dattnXdz = _init_params(k3, shape=(self.dattn, self.dz))
-        self.bk_dattnX1    = _init_params(k4, shape=(self.dattn,1)) if self.use_bias_k\
+        self.bk_dattnX1  = _init_params(k4, shape=(self.dattn,1)) if self.use_bias_k\
                             else Zero(shape=(self.dattn,1), dtype=self.param_dtype)
 
         self.Wv_doutXdz  = _init_params(k5, shape=(self.dout, self.dz))
-        self.bv_doutX1     = _init_params(k6, shape=(self.dout,1)) if self.use_bias_v\
+        self.bv_doutX1   = _init_params(k6, shape=(self.dout,1)) if self.use_bias_v\
                             else Zero((self.dout,1), dtype=self.param_dtype)
 
         self.matrix_softmax_f = matrix_softmax
@@ -132,7 +134,7 @@ class AttentionBase(nnx.Module):
         prealloc_cache : bool,\
         is_Z_static : bool,\
     ) -> "KVCacheSA":
-        return KVCacheSA(\
+        return KVCacheSA.init(\
             init_buffer_size=init_buffer_size,\
             max_buffer_size=max_buffer_size,\
             prealloc_cache=prealloc_cache,\
@@ -142,13 +144,16 @@ class AttentionBase(nnx.Module):
             dtype=self.param_dtype,\
         )
 
+    @staticmethod
+    def reset_kv_cache(kv_cache : "KVCacheSA") -> "KVCacheSA":
+        return kv_cache.reset()
 
     def _get_QKV(self,\
         X : Sequence_t,\
         Z : Sequence_t,\
         V : Optional[Sequence_t] = None,\
         kv_cache : Optional["KVCacheSA"] = None,\
-    ) -> tuple[Matrix, Matrix, Matrix, "KVCacheSA"]:
+    ) -> tuple[Matrix | ColumnVector, Matrix, Matrix, "KVCacheSA"]:
         r"""Get Query, Key and Value tensors.
 
         Args:
@@ -195,22 +200,21 @@ class AttentionBase(nnx.Module):
             # handled in the current code of the KV cache, but a static Z needs a different handling as its keys and values do not 
             # change across the consecutive steps of the autoregressive generation of a sampled sequence.
 
-            if kv_cache.is_Z_static:
-                if kv_cache.is_empty():
-                    # 1. compute the keys and values for the Z sequence
-                    Z_dzXlz = Z
-                    V_doutXlz = V
+            def _init_empty_cache(kv_cache : "KVCacheSA"):
+                # 1. compute the keys and values for the Z sequence
+                Z_dzXlz = Z
+                V_doutXlz = V
 
-                    K_dattnXlz = self.Wk_dattnXdz @ Z_dzXlz + self.bk_dattnX1
-                    if V_doutXlz is None:
-                        V_doutXlz = self.Wv_doutXdz @ Z_dzXlz + self.bv_doutX1
-                    
-                    #2. store them in the cache
-                    lz = K_dattnXlz.shape[-1]
-                    for i in range(lz):
-                        kv_cache.add(key=K_dattnXlz[:, i], value=V_doutXlz[:, i])
-            else:
-                assert(Z.shape[1] == 1)
+                K_dattnXlz = self.Wk_dattnXdz @ Z_dzXlz + self.bk_dattnX1
+                if V_doutXlz is None:
+                    V_doutXlz = self.Wv_doutXdz @ Z_dzXlz + self.bv_doutX1
+                
+                #2. store them in the cache
+                kv_cache = kv_cache.add_batch(keys=K_dattnXlz, values=V_doutXlz)
+                return kv_cache
+
+            def _update_cache(kv_cache: "KVCacheSA"):
+                jaxassert(Z.shape[1]==1)
                 Z_dzX1 = Z
                 K_dattnX1 = self.Wk_dattnXdz @ Z_dzX1 + self.bk_dattnX1
                 if V is None:
@@ -218,14 +222,26 @@ class AttentionBase(nnx.Module):
                 #END_IF
 
                 # let's also udpdate the kv cache
-                kv_cache.add(key=K_dattnX1[:, 0], value=V_doutX1[:, 0])
-            #END_IF
+                kv_cache = kv_cache.add(key=K_dattnX1[:, 0], value=V_doutX1[:, 0])
+                return kv_cache
+
+            kv_cache = jax.lax.cond(\
+                kv_cache.is_Z_static,
+                lambda _kvc: jax.lax.cond(\
+                    kv_cache.is_empty(),\
+                    _init_empty_cache,\
+                    lambda z: z,\
+                    _kvc\
+                ),\
+                _update_cache,
+                kv_cache
+            )
 
             # get key and value tensors.
             K_dattnXlz, V_doutXlz = kv_cache.get()
 
             # get key for the latest token
-            assert(X.shape[1] == 1)
+            jaxassert(X.shape[1] == 1)
             X_dxX1 = X
             Q_dattnX1 = self.Wq_dattnXdx @ X_dxX1 + self.bq_dattnX1
             
@@ -233,8 +249,6 @@ class AttentionBase(nnx.Module):
         #END_IF
         return
 
-
-        
     def __call__(self,\
         X : Sequence_t,\
         Z : Sequence_t,\
@@ -283,15 +297,17 @@ class AttentionBase(nnx.Module):
         """
 
         if kv_cache is None:
-            K, Q, V, _ = self._get_QKV(X=X, Z=Z, V=V)
+            jaxassert( not Mask.isin_infer_mode() )
+            Q, K, V, _ = self._get_QKV(X=X, Z=Z, V=V)
         else:
-            K, Q, V, kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
+            jaxassert( Mask.isin_infer_mode() )
+            Q, K, V, kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
     
         Q_dattnXlx = Q
-        K_dattnx1z = K
+        K_dattnXlz = K
         V_doutXlz  = V
-        
-        S_lzXlx = K_dattnx1z.T @ Q_dattnXlx
+
+        S_lzXlx = K_dattnXlz.T @ Q_dattnXlx
         S_lzXlx = Mask.apply(S_mXn=S_lzXlx)
         S_lzXlx /= jnp.sqrt(self.dattn)
 
@@ -321,7 +337,7 @@ class SelfAttention(AttentionBase):
 
             Argument `d_z` is no longer required as there is no separate context sequence.
         """
-        assert("d_z" not in kwargs.keys())
+        jaxassert("d_z" not in kwargs.keys())
         super().__init__(d_x=d_x, d_z=d_x, d_attn=d_attn, d_out=d_out, **kwargs)
 
     def __call__(self, 
@@ -373,8 +389,8 @@ class CrossAttention(AttentionBase):
 #------------------------------------------------------
 
 @partial(jax.tree_util.register_dataclass,
-            data_fields=["buff_K_dattnXlz", "buff_V_doutXlz"],
-            meta_fields=["is_Z_static"],
+            data_fields=["buff_K_dattnXlz", "buff_V_doutXlz", "is_Z_static"],
+            meta_fields=[],
         )
 @dataclasses.dataclass(frozen=True)
 class KVCacheSA(KVCache):
@@ -387,7 +403,8 @@ class KVCacheSA(KVCache):
     is_Z_static     : bool
 
 
-    def __init__(self,\
+    @staticmethod
+    def init(\
         init_buffer_size : int,\
         max_buffer_size : int,\
         prealloc_cache : bool,\
@@ -397,37 +414,45 @@ class KVCacheSA(KVCache):
         d_out : int,\
         dtype : Type = jnp.float32,\
     ):
-        r"""
-        """
-
-        assert(init_buffer_size <= max_buffer_size)
-
-        self.is_Z_static = is_Z_static
+        jaxassert(init_buffer_size <= max_buffer_size)
         
-        self.buff_K_dattnXlz = TensorBuf(shape=(d_attn,),\
+        buff_K_dattnXlz = alloc_tensor_buf(shape=(d_attn,),\
             init_len=init_buffer_size, max_len=max_buffer_size,\
             prealloc=prealloc_cache, dtype=dtype,\
         )
-        self.buff_V_doutXlz = TensorBuf(shape=(d_out,),\
+        buff_V_doutXlz = alloc_tensor_buf(shape=(d_out,),\
             init_len=init_buffer_size, max_len=max_buffer_size,\
             prealloc=prealloc_cache, dtype=dtype,\
         )
-        return
+        return KVCacheSA(
+            buff_K_dattnXlz=buff_K_dattnXlz,
+            buff_V_doutXlz=buff_V_doutXlz,
+            is_Z_static=is_Z_static,
+        )
 
-    def is_empty(self,) -> bool:
-        return self.buff_K_dattnXlz.is_empty() and self.buff_V_doutXlz.is_empty()
+    def is_empty(self) -> bool:
+        return jnp.logical_and(\
+            self.buff_K_dattnXlz.is_empty(),\
+            self.buff_V_doutXlz.is_empty()\
+        )
 
-    def get(self, **kwargs) -> tuple[Matrix, Matrix]:
+    def get(self) -> tuple[Matrix, Matrix]:
         return self.buff_K_dattnXlz.get(), self.buff_V_doutXlz.get()
 
-    def add(self, key : Vector, value : Vector, **kwargs) -> "KVCacheSA":
-        return dc_replace(obj=self,\
+    def add(self, key : Array, value : Array) -> "KVCacheSA":
+        return dc_replace(self,\
             buff_K_dattnXlz=self.buff_K_dattnXlz.add(value=key),\
             buff_V_doutXlz=self.buff_V_doutXlz.add(value=value),\
         )
 
-    def reset(self, **kwargs) -> "KVCacheSA":
-        return dc_replace(obj=self,\
+    def add_batch(self, keys : Matrix, values : Matrix) -> "KVCacheSA":
+        return dc_replace(self,\
+            buff_K_dattnXlz=self.buff_K_dattnXlz.add_batch(values=keys),\
+            buff_V_doutXlz=self.buff_V_doutXlz.add_batch(values=values),\
+        )
+
+    def reset(self) -> "KVCacheSA":
+        return dc_replace(self,\
             buff_K_dattnXlz=self.buff_K_dattnXlz.reset(),\
             buff_V_doutXlz=self.buff_V_doutXlz.reset(),\
         )
