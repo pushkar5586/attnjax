@@ -62,7 +62,7 @@ L = 7
 X = jnp.arange(L*d_x).reshape((d_x, L))
 Z = jnp.arange(L*d_x).reshape((d_z, L))
 
-is_Z_static = False
+is_Z_static = True
 
 famask = FullAttentionMask(infer=False)
 camask = CausalSequenceAttentionMask(infer=False)

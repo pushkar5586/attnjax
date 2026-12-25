@@ -70,6 +70,13 @@ class AttentionMaskBase(ABC):
 
         raise NotImplementedError
 
+    @abstractmethod
+    def fail_if_static_Z_allowed_not_allowed(self, is_Z_static):
+        r"""If inference with static Z (the context sequence) is NOT ALLOWED,
+        then, fail at this point. Else, pass as do a no-op
+        """
+        #jaxassert(jnp.logical_not(is_Z_static))
+        raise NotImplementedError
     
     def set_infer_mode(self, infer : bool) -> "AttentionMaskBase":
         return dc_replace(self, infer=infer)
@@ -116,6 +123,11 @@ class FullAttentionMask(AttentionMaskBase):
             S_mXn
         )
 
+    def fail_if_static_Z_allowed_not_allowed(self, is_Z_static):
+        # yes, inference with a static Z (context sequence) is allowed with this mask. 
+        # so, KV caches with is_Z_static=True are allowed with this mask.
+        pass
+
 #------------------------------------------------------------------
 
 @partial(jax.tree_util.register_dataclass,
@@ -159,6 +171,11 @@ class CausalSequenceAttentionMask(AttentionMaskBase):
             f2,
             S_mXn
         )
+
+    def fail_if_static_Z_allowed_not_allowed(self, is_Z_static):
+        # no, inference with a static Z (context sequence) is NOT ALLOWED with this mask. 
+        # so, KV caches with is_Z_static=True are NOT ALLOWED with this mask.
+        jaxassert(jnp.logical_not(is_Z_static))
 
 
 
