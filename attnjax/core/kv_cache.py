@@ -53,7 +53,7 @@ class KVCache(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get(self, **kwargs) -> tuple[Tensor, Tensor]:
+    def get(self, **kwargs) -> tuple[tuple[Tensor, int], tuple[Tensor, int]]:
         r"""Get all the keys and values stored in the KV cache.
         """
         raise NotImplementedError

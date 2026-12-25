@@ -438,7 +438,7 @@ class KVCacheSA(KVCache):
             self.buff_V_doutXlz.is_empty()\
         )
 
-    def get(self) -> tuple[Matrix, Matrix]:
+    def get(self) -> tuple[tuple[Matrix, int], tuple[Matrix, int]]:
         return self.buff_K_dattnXlz.get(), self.buff_V_doutXlz.get()
 
     def add(self, key : Array, value : Array) -> "KVCacheSA":
