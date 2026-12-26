@@ -318,14 +318,14 @@ class MultiHeadedAttentionBase(nnx.Module):
         """
         
         if kv_cache is None:
-            jaxassert( not Mask.isin_infer_mode() )
+            jaxassert( jnp.logical_not( Mask.isin_infer_mode()) )
             Q, K, V, _ = self._get_QKV(X=X, Z=Z, V=V)
         else:
             jaxassert( Mask.isin_infer_mode() )
 
             # **NOTE**
             # Assert: do not support static Z in kv cache with some types of masks (for example, causal masks).
-            Mask.fail_if_static_Z_allowed_not_allowed(kv_cache.is_Z_static)
+            Mask.fail_if_static_Z_not_allowed(kv_cache.is_Z_static)
             
             Q, (K, Kcptr), (V, Vcptr), kv_cache = self._get_QKV(X=X, Z=Z, V=V, kv_cache=kv_cache)
 
