@@ -40,7 +40,7 @@
 | mask.py           | Yes      | Yes      |
 | types.py          | Yes      | Yes      |
 | sa.py             | Yes      | Yes      |
-| mha.py       |          |       |
+| mha.py            | Yes      | Yes      |
 
 
 
@@ -51,7 +51,7 @@
 
 | File              | Read     | Tested |
 | --------          | -------- | -------- |
-| samplers.py       |          |       |
+| samplers.py       | Yes      | Yes      |
 
 <br>
 
