@@ -26,7 +26,7 @@ from ..core.types import (\
     Array,\
     Matrix,\
     Sequence_t,\
-    MatrixSoftmax_t,\
+    MatrixRowwiseSoftmax_t,\
     Zero,\
 )
 from ..core.kv_cache import KVCache
@@ -96,7 +96,7 @@ class _Decoder(nnx.Module):
         use_bias_mlp2 : Optional[bool] = False,\
         act_mlp1 : Optional[Callable] = nnx.gelu,\
         param_dtype : Optional[Type] = jnp.float32,\
-        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init : Optional[Callable] = default_param_init,\
     ):
         r"""Initialize the Decoder Block.
@@ -148,12 +148,8 @@ class _Decoder(nnx.Module):
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the
                 Multi-Headed Attention map.
-            matrix_softmax:
-                A function that performs a softmax-style transformation on an input matrix A_nXm, as is defined as:
-
-                .. math::
-                    
-                    \text{softmax}(A)[i, j] := \frac{\exp(A[i, j])}{\sum_k \exp(A[k, j])}
+            matrix_rowwise_softmax:
+                A function that performs a softmax-style transformation along the ROWS of an input matrix A_nXm.
                 
             param_init:
                 An initializer function, used to initialize the learnable params of this Attention map with 
@@ -177,7 +173,7 @@ class _Decoder(nnx.Module):
             use_bias_v=use_bias_v_sa,\
             use_bias_o=use_bias_o_sa,\
             param_dtype=param_dtype,\
-            matrix_softmax=matrix_softmax,\
+            matrix_rowwise_softmax=matrix_rowwise_softmax,\
             param_init=param_init,\
         )
 
@@ -339,10 +335,10 @@ class DTransformer(nnx.Module):
         use_bias_mlp1_dec : Optional[bool] = False,\
         use_bias_mlp2_dec : Optional[bool] = False,\
         act_mlp1_dec : Optional[callable] = nnx.gelu,\
-        matrix_softmax_dec : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax_dec : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init_dec : Optional[callable] = default_param_init,\
         #Final Layer:
-        matrix_softmax_f : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax_forprobs : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         #All other params:
         param_dtype : Optional[Type] = jnp.float32,\
         param_init : Optional[callable] = default_param_init,\
@@ -381,7 +377,7 @@ class DTransformer(nnx.Module):
                 use_bias_mlp2=use_bias_mlp2_dec,\
                 act_mlp1=act_mlp1_dec,\
                 param_dtype=param_dtype,\
-                matrix_softmax=matrix_softmax_dec,\
+                matrix_rowwise_softmax=matrix_rowwise_softmax_dec,\
                 param_init=param_init_dec,\
             )
 
@@ -393,7 +389,7 @@ class DTransformer(nnx.Module):
             param_dtype=param_dtype,\
         )
 
-        self.matrix_softmax_f = matrix_softmax_f
+        self.matrix_rowwise_softmax_forprobs = matrix_rowwise_softmax_forprobs
         return
 
 
@@ -427,33 +423,25 @@ class DTransformer(nnx.Module):
     
 
     @staticmethod
-    def get_decoder_fwd_pass_fn(infer : Optional[bool] = False) -> Callable:
-        if not infer:
-            @staticmethod
-            @nnx.scan(in_axes=(0, nnx.Carry, None), out_axes=nnx.Carry)
-            def decoder_fwd_pass(\
-                decoder : _Decoder,\
-                X : Sequence_t,\
-                Mask : AttentionMaskBase,\
-            ) -> Sequence_t:
-                X = decoder(X=X, Mask=Mask)
-                return X
+    @nnx.scan(in_axes=(0, nnx.Carry, None), out_axes=nnx.Carry)
+    def decoder_fwd_pass(\
+        decoder : _Decoder,\
+        X : Sequence_t,\
+        Mask : AttentionMaskBase,\
+    ) -> Sequence_t:
+        X = decoder(X=X, Mask=Mask)
+        return X
 
-            return decoder_fwd_pass
-        else:
-            @staticmethod
-            @nnx.scan(in_axes=(0, nnx.Carry, None, 0), out_axes=(nnx.Carry, 0))
-            def decoder_fwd_pass(\
-                decoder : _Decoder,\
-                X : Sequence_t,\
-                Mask : AttentionMaskBase,\
-                decoder_kv_cache : DTransformerKVCache,\
-            ) -> tuple[Sequence_t, KVCache]:
-                X, decoder_kv_cache\
-                    = decoder(X=X, Mask=Mask, kv_cache=decoder_kv_cache)
-                return X, decoder_kv_cache
-
-            return decoder_fwd_pass
+    @nnx.scan(in_axes=(0, nnx.Carry, None, 0), out_axes=(nnx.Carry, 0))
+    def decoder_fwd_pass_infer(\
+        decoder : _Decoder,\
+        X : Sequence_t,\
+        Mask : AttentionMaskBase,\
+        decoder_kv_cache : DTransformerKVCache,\
+    ) -> tuple[Sequence_t, KVCache]:
+        X, decoder_kv_cache\
+            = decoder(X=X, Mask=Mask, kv_cache=decoder_kv_cache)
+        return X, decoder_kv_cache
     
 
     def __call__(self,\
@@ -538,7 +526,7 @@ class DTransformer(nnx.Module):
                 in_axes=(0), out_axes=(0)\
             )(x_tokids, jnp.arange(lx))
             X_deXlx = X_lxXde.T
-            X_deXlx = DTransformer.get_decoder_fwd_pass_fn(infer=False)(\
+            X_deXlx = DTransformer.decoder_fwd_pass(\
                 decoder=self.decoder_blocks,\
                 X=X_deXlx,\
                 Mask=Mask,\
@@ -549,7 +537,7 @@ class DTransformer(nnx.Module):
                 in_axes=(1), out_axes=(1)\
             )(X_deXlx)
             
-            P_NvXlx = self.matrix_softmax_f(self.Wu_NvXde @ X_deXlx)
+            P_NvXlx = self.matrix_rowwise_softmax_forprobs((self.Wu_NvXde @ X_deXlx).T).T
             return P_NvXlx
         else:
             #in infer mode.
@@ -558,7 +546,7 @@ class DTransformer(nnx.Module):
 
             x_last = x_tokids[-1]
             x_de = self.We_deXNv[:, x_last] + self.Wp_deXlmax[:, curr_seqlen]
-            x_dex1, decoder_kv_caches = DTransformer.get_decoder_fwd_pass_fn(infer=True)(\
+            x_dex1, decoder_kv_caches = DTransformer.decoder_fwd_pass_infer(\
                 decoder=self.decoder_blocks,\
                 X=x_de[:, None],\
                 Mask=Mask,\
@@ -566,11 +554,21 @@ class DTransformer(nnx.Module):
             )
 
             x_dex1 = self.layer_norm_f(e=x_dex1[:,0])[:, None]
-            P_NvX1 = self.matrix_softmax_f(self.Wu_NvXde @ x_dex1)
+            P_NvX1 = self.matrix_rowwise_softmax_forprobs((self.Wu_NvXde @ x_dex1).T).T
             p_Nv = P_NvX1[:, 0]
             return p_Nv, DTransformerKVCache(decoder_kv_caches=decoder_kv_caches)
         
 
+    @staticmethod
+    @nnx.scan(in_axes=(None, 0, None, 0, nnx.Carry), out_axes=(nnx.Carry))
+    def populate_kv_cache(transformer, x_tok, mask, curr_seqlen, carry):
+        kv_cache, _ = carry
+        p_Nv, kv_cache = transformer.forward(\
+            x_tokids=x_tok, Mask=mask,\
+            kv_cache=kv_cache, curr_seqlen=curr_seqlen,\
+        )
+        return (kv_cache, p_Nv)
+    
     @staticmethod
     def infer(\
         transformer : "DTransformer",\
@@ -633,27 +631,13 @@ class DTransformer(nnx.Module):
 
         if _test_infer_impl: jaxassert( _test_x_tokids is not None)
 
-        #Initilize the KV caches with the Keys and Values of the prompt sequence.
+        # First, initialize and populate the KV caches with the Keys and Values of the prompt sequence.
         kv_cache = transformer.init_kv_cache(\
             init_buffer_size=l_gen_max,\
             max_buffer_size=l_gen_max,\
             prealloc_cache=True,\
         )
-
-        #
-        # First, we populate the kv cache by running the transformer over the prompt sequence through it.
-        # but we don't generate/sample anything in this stage.
-        #
-        @nnx.scan(in_axes=(None, 0, None, 0, nnx.Carry), out_axes=(nnx.Carry))
-        def populate_kv_cache(transformer, x_tok, mask, curr_seqlen, carry):
-            kv_cache, _ = carry
-            p_Nv, kv_cache = transformer.forward(\
-                x_tokids=x_tok, Mask=mask,\
-                kv_cache=kv_cache, curr_seqlen=curr_seqlen,\
-            )
-            return (kv_cache, p_Nv)
-
-        (kv_cache, last_p_Nv) = populate_kv_cache(\
+        (kv_cache, last_p_Nv) = DTransformer.populate_kv_cache(\
             transformer=transformer,\
             x_tok=prompt_x_tokids[:, None],\
             mask=Mask,\

@@ -53,7 +53,7 @@ sa = AttentionBase(
     use_bias_k=False,\
     use_bias_v=False,\
     param_dtype=jnp.float32,\
-    matrix_softmax=partial(nnx.softmax, axis=0),\
+    matrix_rowwise_softmax=partial(nnx.softmax, axis=-1),\
 )
 #pprint(sa)
 

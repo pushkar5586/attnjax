@@ -39,7 +39,7 @@ from ..core.types import (\
     Vector,\
     Matrix,\
     Sequence_t,\
-    MatrixSoftmax_t,\
+    MatrixRowwiseSoftmax_t,\
     Zero,\
 )
 from ..core.tensorbuf import TensorBuf, alloc_tensor_buf
@@ -78,7 +78,7 @@ class _Encoder(nnx.Module):
         use_bias_mlp2 : Optional[bool] = False,\
         act_mlp1 : Optional[callable] = nnx.relu,\
         param_dtype : Optional[Any] =jnp.float32,\
-        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initialize the Encoder Block.
@@ -123,12 +123,8 @@ class _Encoder(nnx.Module):
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the
                 Multi-Headed Attention map.
-            matrix_softmax:
-                A function that performs a softmax-style transformation on an input matrix A_nXm, as is defined as:
-
-                .. math::
-                    
-                    \text{softmax}(A)[i, j] := \frac{\exp(A[i, j])}{\sum_k \exp(A[k, j])}
+            matrix_rowwise_softmax:
+                A function that performs a softmax-style transformation along the ROWS of an input matrix A_nXm.
                 
             param_init:
                 An initializer function, used to initialize the learnable params of this Attention map with 
@@ -150,7 +146,7 @@ class _Encoder(nnx.Module):
             jax_prng_key=jprngkeys[0],\
             use_bias_q=use_bias_q, use_bias_k=use_bias_k, use_bias_v=use_bias_v, use_bias_o=use_bias_o,\
             param_dtype=param_dtype,\
-            matrix_softmax=matrix_softmax,\
+            matrix_rowwise_softmax=matrix_rowwise_softmax,\
             param_init=param_init,\
         )
 
@@ -241,7 +237,7 @@ class _Decoder(nnx.Module):
         use_bias_mlp1=False, use_bias_mlp2=False,\
         act_mlp1 : callable = nnx.relu,\
         param_dtype=jnp.float32,\
-        matrix_softmax : MatrixSoftmax_t = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax : MatrixRowwiseSoftmax_t = partial(nnx.softmax, axis=-1),\
         param_init = default_param_init,\
     ):
         r"""Initialize the Decoder Block.
@@ -309,12 +305,8 @@ class _Decoder(nnx.Module):
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the
                 Multi-Headed Attention map.
-            matrix_softmax:
-                A function that performs a softmax-style transformation on an input matrix A_nXm, as is defined as:
-
-                .. math::
-                    
-                    \text{softmax}(A)[i, j] := \frac{\exp(A[i, j])}{\sum_k \exp(A[k, j])}
+            matrix_rowwise_softmax:
+                A function that performs a softmax-style transformation along the ROWS of an input matrix A_nXm.
                 
             param_init:
                 An initializer function, used to initialize the learnable params of this Attention map with 
@@ -336,7 +328,7 @@ class _Decoder(nnx.Module):
             use_bias_v=use_bias_v_sa,\
             use_bias_o=use_bias_o_sa,\
             param_dtype=param_dtype,\
-            matrix_softmax=matrix_softmax,\
+            matrix_rowwise_softmax=matrix_rowwise_softmax,\
             param_init=param_init,\
         )
 
@@ -365,7 +357,7 @@ class _Decoder(nnx.Module):
             use_bias_v=use_bias_v_ca,\
             use_bias_o=use_bias_o_ca,\
             param_dtype=param_dtype,\
-            matrix_softmax=matrix_softmax,\
+            matrix_rowwise_softmax=matrix_rowwise_softmax,\
             param_init=param_init,\
         )
 
@@ -549,7 +541,7 @@ class EDTransformer(nnx.Module):
         use_bias_mlp1_enc : Optional[bool] = False,\
         use_bias_mlp2_enc : Optional[bool] = False,\
         act_mlp1_enc : Optional[callable] = nnx.relu,\
-        matrix_softmax_enc : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax_enc : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init_enc : Optional[callable] = default_param_init,\
         #Decoder Layer Arguments:
         h_sa_dec : int = 2,\
@@ -570,10 +562,10 @@ class EDTransformer(nnx.Module):
         use_bias_mlp1_dec : Optional[bool] = False,\
         use_bias_mlp2_dec : Optional[bool] = False,\
         act_mlp1_dec : Optional[callable] = nnx.relu,\
-        matrix_softmax_dec : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax_dec : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init_dec : Optional[callable] = default_param_init,\
         #Final Layer:
-        matrix_softmax_f : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax_forprobs : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         #All other params:
         param_dtype : Optional[Any] = jnp.float32,\
         param_init : Optional[callable] = default_param_init,\
@@ -613,7 +605,7 @@ class EDTransformer(nnx.Module):
                 use_bias_mlp2=use_bias_mlp2_enc,\
                 act_mlp1=act_mlp1_enc,\
                 param_dtype=param_dtype,\
-                matrix_softmax=matrix_softmax_enc,\
+                matrix_rowwise_softmax=matrix_rowwise_softmax_enc,\
                 param_init=param_init_enc,\
             )
         
@@ -642,7 +634,7 @@ class EDTransformer(nnx.Module):
                 use_bias_mlp2=use_bias_mlp2_dec,\
                 act_mlp1=act_mlp1_dec,\
                 param_dtype=param_dtype,\
-                matrix_softmax=matrix_softmax_dec,\
+                matrix_rowwise_softmax=matrix_rowwise_softmax_dec,\
                 param_init=param_init_dec,\
             )
             
@@ -651,7 +643,7 @@ class EDTransformer(nnx.Module):
         self.encoder_blocks = create_encoder(jprngkeys[:L_enc], ids[:L_enc])
         self.decoder_blocks = create_decoder(jprngkeys[L_enc:], ids[L_enc:])
 
-        self.matrix_softmax_f = matrix_softmax_f
+        self.matrix_rowwise_softmax_forprobs = matrix_rowwise_softmax_forprobs
         return
 
     def init_kv_cache(self, init_buffer_size : int, max_buffer_size : int, prealloc_cache : bool) -> EDTransformerKVCache:
@@ -850,7 +842,7 @@ class EDTransformer(nnx.Module):
                 Mask_sa=Mask_dec_sa, Mask_ca=Mask_dec_ca\
             )
             
-            P_NvXlx = self.matrix_softmax_f(self.Wu_NvXde @ X_deXlx)
+            P_NvXlx = self.matrix_rowwise_softmax_forprobs((self.Wu_NvXde @ X_deXlx).T).T
             return P_NvXlx
         else:
             #in infer mode.
@@ -877,7 +869,7 @@ class EDTransformer(nnx.Module):
                 Mask_sa=Mask_dec_sa, Mask_ca=Mask_dec_ca,\
                 kv_cache=kv_cache,
             )
-            P_NvX1 = self.matrix_softmax_f(self.Wu_NvXde @ X_deX1)
+            P_NvX1 = self.matrix_rowwise_softmax_forprobs((self.Wu_NvXde @ X_deX1).T).T
             p_Nv = P_NvX1[:, 0]
             return p_Nv, updated_kv_cache
         

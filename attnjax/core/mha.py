@@ -18,7 +18,7 @@ from typing import Optional, Type, Callable
 from .types import (\
     JAX_PRNG_KEY,\
     Sequence_t,\
-    MatrixSoftmax_t,\
+    MatrixRowwiseSoftmax_t,\
     Zero,\
     Matrix,\
     Tensor,\
@@ -57,7 +57,7 @@ class MultiHeadedAttentionBase(nnx.Module):
         use_bias_v : Optional[bool] = False,\
         use_bias_o : Optional[bool] = False,\
         param_dtype : Optional[Type] = jnp.float32,\
-        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init : Optional[Callable] = default_param_init,\
     ):
         r"""Initialize the Multi-Headed Attention Map.
@@ -95,12 +95,8 @@ class MultiHeadedAttentionBase(nnx.Module):
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the
                 Multi-Headed Attention map.
-            matrix_softmax:
-                A function that performs a softmax-style transformation on an input matrix A_nXm, as is defined as:
-
-                .. math::
-                    
-                    \text{softmax}(A)[i, j] := \frac{\exp(A[i, j])}{\sum_k \exp(A[k, j])}
+            matrix_rowwise_softmax:
+                A function that performs a softmax-style transformation along the ROWS of an input matrix A_nXm.
                 
             param_init:
                 An initializer function, used to initialize the learnable params of this Attention map with 
@@ -144,7 +140,7 @@ class MultiHeadedAttentionBase(nnx.Module):
         self.bo_doutX1  = _init_params(jprngkeys[7], shape=(self.dout,1)) if self.use_bias_o\
                             else Zero(shape=(self.dout,1), dtype=self.param_dtype)
 
-        self.matrix_softmax_f = matrix_softmax
+        self.matrix_rowwise_softmax = matrix_rowwise_softmax
         return
 
     def init_kv_cache(self,\
@@ -355,9 +351,10 @@ class MultiHeadedAttentionBase(nnx.Module):
         )(S_hXlzXlx)
 
         softmax_logits_hXlzXlx = jax.vmap(\
-            lambda S_lzXlx: self.matrix_softmax_f(S_lzXlx),\
-            in_axes=(0), out_axes=(0)\
-        )(S_hXlzXlx)
+                lambda S_lzXlx: self.matrix_rowwise_softmax(S_lzXlx.T).T,\
+                in_axes=(0), out_axes=(0)\
+            )(S_hXlzXlx)
+    
 
         Vtilda_hXdmidXlx = jax.vmap(\
             lambda V_dmidXlz, softmax_logits_lzXlx:\

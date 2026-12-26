@@ -24,7 +24,7 @@ from ..core.types import (\
     Vector,\
     Matrix,\
     Sequence_t,\
-    MatrixSoftmax_t,\
+    MatrixRowwiseSoftmax_t,\
     Zero,\
 )
 from ..core.mask import AttentionMaskBase
@@ -55,7 +55,7 @@ class _Encoder(nnx.Module):
         use_bias_mlp2 : Optional[bool] = False,\
         act_mlp1 : Optional[callable] = nnx.relu,\
         param_dtype : Optional[Any] = jnp.float32,\
-        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initialize the Encoder Block.
@@ -100,12 +100,8 @@ class _Encoder(nnx.Module):
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the
                 Multi-Headed Attention map.
-            matrix_softmax:
-                A function that performs a softmax-style transformation on an input matrix A_nXm, as is defined as:
-
-                .. math::
-                    
-                    \text{softmax}(A)[i, j] := \frac{\exp(A[i, j])}{\sum_k \exp(A[k, j])}
+            matrix_rowwise_softmax:
+                A function that performs a softmax-style transformation along the ROWS of an input matrix A_nXm.
                 
             param_init:
                 An initializer function, used to initialize the learnable params of this Attention map with 
@@ -127,7 +123,7 @@ class _Encoder(nnx.Module):
             jax_prng_key=jprngkeys[0],\
             use_bias_q=use_bias_q, use_bias_k=use_bias_k, use_bias_v=use_bias_v, use_bias_o=use_bias_o,\
             param_dtype=param_dtype,\
-            matrix_softmax=matrix_softmax,\
+            matrix_rowwise_softmax=matrix_rowwise_softmax,\
             param_init=param_init,\
         )
 
@@ -223,12 +219,12 @@ class ETransformer(nnx.Module):
         use_bias_mlp1_enc : Optional[bool] = False,\
         use_bias_mlp2_enc : Optional[bool] = False,\
         act_mlp1_enc : Optional[callable] = nnx.gelu,\
-        matrix_softmax_enc : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax_enc : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init_enc : Optional[callable] = default_param_init,\
         #Final Layer:
         use_bias_f : Optional[bool] = False,\
         act_mlp_f : Optional[callable] = nnx.gelu,\
-        matrix_softmax_f : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax_forprobs : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         #All other params:
         param_dtype : Optional[Any] = jnp.float32,\
         param_init : Optional[callable] = default_param_init,\
@@ -263,7 +259,7 @@ class ETransformer(nnx.Module):
                 use_bias_mlp2=use_bias_mlp2_enc,\
                 act_mlp1=act_mlp1_enc,\
                 param_dtype=param_dtype,\
-                matrix_softmax=matrix_softmax_enc,\
+                matrix_rowwise_softmax=matrix_rowwise_softmax_enc,\
                 param_init=param_init_enc,\
             )
 
@@ -279,7 +275,7 @@ class ETransformer(nnx.Module):
             param_dtype=param_dtype,\
         )
 
-        self.matrix_softmax_f = matrix_softmax_f
+        self.matrix_rowwise_softmax_forprobs = matrix_rowwise_softmax_forprobs
         return
 
     @staticmethod
@@ -354,7 +350,7 @@ class ETransformer(nnx.Module):
             in_axes=(1), out_axes=(1)\
         )(X_dfXlx)
 
-        P_NvXlx = self.matrix_softmax_f(self.Wu_NvXdf @ X_dfXlx)
+        P_NvXlx = self.matrix_rowwise_softmax_forprobs((self.Wu_NvXdf @ X_dfXlx).T).T
         return P_NvXlx
 
 

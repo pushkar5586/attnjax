@@ -19,7 +19,7 @@ from typing import Optional, Type, Callable
 from .types import (\
     JAX_PRNG_KEY,\
     Sequence_t,\
-    MatrixSoftmax_t,\
+    MatrixRowwiseSoftmax_t,\
     Zero,\
     Array,\
     ColumnVector,\
@@ -56,7 +56,7 @@ class AttentionBase(nnx.Module):
         use_bias_k : Optional[bool] = False,\
         use_bias_v : Optional[bool] = False,\
         param_dtype : Optional[Type] = jnp.float32,\
-        matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
+        matrix_rowwise_softmax : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
         param_init : Optional[Callable] = default_param_init,\
     ):
         r"""Initilize a Single Attention Map.
@@ -87,12 +87,8 @@ class AttentionBase(nnx.Module):
             params_dtype:
                 floating point datatype to use for representing all the variables and learnable parameters of the Attention
                 map.
-            matrix_softmax:
-                A function that performs a softmax-style transformation on an input matrix A_nXm, as is defined as:
-
-                .. math::
-                    
-                    \text{softmax}(A)[i, j] := \frac{\exp(A[i, j])}{\sum_k \exp(A[k, j])}
+            matrix_rowwise_softmax:
+                A function that performs a softmax-style transformation along the ROWS of an input matrix A_nXm.
                 
             param_init:
                 An initializer function, used to initialize the learnable params of this Attention map with 
@@ -128,7 +124,7 @@ class AttentionBase(nnx.Module):
         self.bv_doutX1   = _init_params(k6, shape=(self.dout,1)) if self.use_bias_v\
                             else Zero((self.dout,1), dtype=self.param_dtype)
 
-        self.matrix_softmax_f = matrix_softmax
+        self.matrix_rowwise_softmax = matrix_rowwise_softmax
         return
 
     def init_kv_cache(self,\
@@ -325,7 +321,7 @@ class AttentionBase(nnx.Module):
             S_lzXlx = jnp.where(jnp.isneginf(M_lzXlx), M_lzXlx, S_lzXlx) 
 
         S_lzXlx = Mask.apply(S_mXn=S_lzXlx)
-        softmax_logits_lzXlx = self.matrix_softmax_f(S_lzXlx)
+        softmax_logits_lzXlx = self.matrix_rowwise_softmax(S_lzXlx.T).T
         Vtilda_doutXlx = V_doutXlz @ softmax_logits_lzXlx
 
         if kv_cache is None:

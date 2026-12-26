@@ -95,7 +95,7 @@ mha = MultiHeadedAttentionBase(
     use_bias_v = False,\
     use_bias_o = False,\
     param_dtype = jnp.float32,\
-    matrix_softmax = partial(nnx.softmax, axis=0),\
+    matrix_rowwise_softmax = partial(nnx.softmax, axis=-1),\
 )
 #pprint(sa)
 
