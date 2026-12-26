@@ -11,6 +11,7 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 
+from dataclasses import dataclass, replace as dc_replace
 from functools import partial
 
 from ..core.mha import (\
@@ -18,10 +19,11 @@ from ..core.mha import (\
 )
 from ..core.layer_norm import LayerNorm
 
-from typing import Optional, Any
+from ..utils.checks import jaxassert
+from typing import Optional, Any, Type, Callable
 from ..core.types import (\
     JAX_PRNG_KEY,\
-    Vector,\
+    Array,\
     Matrix,\
     Sequence_t,\
     MatrixSoftmax_t,\
@@ -35,9 +37,39 @@ from ..utils.samplers import sample_tokens
 
 default_param_init = jax.nn.initializers.lecun_normal()
 
+#---------------------------------------------
 
-DecoderKVCache = dict[int, KVCache]
-DTransformerKVCache = dict[int, DecoderKVCache]
+@partial(jax.tree_util.register_dataclass,
+            data_fields=['mhsa_kv_cache'],
+            meta_fields=[],
+        )
+@dataclass(frozen=True)
+class DecoderKVCache:
+    mhsa_kv_cache : KVCache # Batched KVCache
+
+    def reset_kv_caches(self,) -> "DecoderKVCache":
+        return DecoderKVCache(
+            mhsa_kv_cache=self.mhsa_kv_cache.reset(),\
+        )
+##END_CLASS
+
+#---------------------------------------------
+
+@partial(jax.tree_util.register_dataclass,
+            data_fields=['decoder_kv_caches'],
+            meta_fields=[],
+        )
+@dataclass(frozen=True)
+class DTransformerKVCache:
+    decoder_kv_caches : DecoderKVCache # Batched DecoderKVCaches
+
+    def reset_kv_caches(self,) -> "DTransformerKVCache":
+        return DTransformerKVCache(\
+            decoder_kv_caches=self.decoder_kv_caches.reset_kv_caches(),\
+        )
+##END_CLASS
+
+#---------------------------------------------
 
 
 class _Decoder(nnx.Module):
@@ -62,10 +94,10 @@ class _Decoder(nnx.Module):
         use_bias_o_sa : Optional[bool] = False,\
         use_bias_mlp1 : Optional[bool] = False,\
         use_bias_mlp2 : Optional[bool] = False,\
-        act_mlp1 : Optional[callable] = nnx.gelu,\
-        param_dtype : Optional[Any] = jnp.float32,\
+        act_mlp1 : Optional[Callable] = nnx.gelu,\
+        param_dtype : Optional[Type] = jnp.float32,\
         matrix_softmax : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
-        param_init : Optional[callable] = default_param_init,\
+        param_init : Optional[Callable] = default_param_init,\
     ):
         r"""Initialize the Decoder Block.
 
@@ -129,7 +161,9 @@ class _Decoder(nnx.Module):
                 initializers from ``jax.nn.initializers`` library or to write your custom one.
         """
 
-        self._id = id
+        self.id = nnx.Variable(id)
+
+        self.param_dtype = param_dtype
 
         jprngkeys = jax.random.split(jax_prng_key, 5)
 
@@ -157,17 +191,17 @@ class _Decoder(nnx.Module):
             param_dtype=param_dtype,\
         )
 
-        def _init_params(jax_prng_key, shape):
-            return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
+        def _init_params(jax_prng_key, shape, dtype=self.param_dtype):
+            return nnx.Param(param_init(jax_prng_key, shape, dtype))
         
         self.Wmlp1_dmlpXde = _init_params(jprngkeys[1], shape=(d_mlp, d_e))
-        self.bmlp1_dmlp = _init_params(jprngkeys[2], shape=(d_mlp,1)) if use_bias_mlp1\
-                            else Zero(shape=(d_mlp,1), dtype=param_dtype)
+        self.bmlp1_dmlpX1  = _init_params(jprngkeys[2], shape=(d_mlp,1)) if use_bias_mlp1\
+                             else Zero(shape=(d_mlp,1), dtype=param_dtype)
         self.act_mlp1 = act_mlp1
 
         self.Wmlp2_deXdmlp = _init_params(jprngkeys[3], shape=(d_e, d_mlp))
-        self.bmlp2_de = _init_params(jprngkeys[4], shape=(d_e,1)) if use_bias_mlp2\
-                           else Zero(shape=(d_e,1), dtype=param_dtype)
+        self.bmlp2_deX1    = _init_params(jprngkeys[4], shape=(d_e,1)) if use_bias_mlp2\
+                             else Zero(shape=(d_e,1), dtype=param_dtype)
         
         return
 
@@ -177,15 +211,14 @@ class _Decoder(nnx.Module):
         Return a map from decoder_id to KVCache where decoder_id is the unique integer identifier
         of each decoder block.
         """
-        return {\
-            0 : self.mhsa.init_kv_cache(\
+        mhsa_kv_cache = self.mhsa.init_kv_cache(\
                     init_buffer_size=init_buffer_size,\
                     max_buffer_size=max_buffer_size,\
                     prealloc_cache=prealloc_cache,\
                     is_Z_static=False,\
-                ),\
-        }
-
+        )
+        return DecoderKVCache(mhsa_kv_cache=mhsa_kv_cache)
+                
     @staticmethod
     def reset_kv_cache(kv_cache : DecoderKVCache) -> DecoderKVCache:
         for k in kv_cache.keys():
@@ -232,7 +265,7 @@ class _Decoder(nnx.Module):
 
         if kv_cache is None:
             #forward pass as in the training mode
-            assert(not Mask.isin_infer_mode())
+            jaxassert( jnp.logical_not(Mask.isin_infer_mode()) )
             
             X_deXlx = X
 
@@ -240,46 +273,45 @@ class _Decoder(nnx.Module):
                     lambda z_de: self.layer_norm1(e=z_de),\
                     in_axes=(1), out_axes=(1)\
                 )(X_deXlx)
-            X_deXlx = X_deXlx + self.mhsa(X=X_deXlx, Mask=Mask)
+            Vtilda_deXlx = self.mhsa(X=X_deXlx, Mask=Mask)
+            X_deXlx = X_deXlx + Vtilda_deXlx
             X_deXlx = jax.vmap(\
                 lambda z_de: self.layer_norm2(e=z_de),\
                 in_axes=(1), out_axes=(1)\
             )(X_deXlx)
-            X_deXlx = X_deXlx + self.Wmlp2_deXdmlp @ self.act_mlp1(\
-                self.Wmlp1_dmlpXde@X_deXlx + self.bmlp1_dmlp\
-            ) + self.bmlp2_de
+            X_deXlx = X_deXlx + (\
+                self.Wmlp2_deXdmlp @ self.act_mlp1(\
+                self.Wmlp1_dmlpXde @ X_deXlx + self.bmlp1_dmlpX1\
+                ) + self.bmlp2_deX1\
+            )
             return X_deXlx
-
         else:
 
             ## running in inference mode.
 
-            assert( Mask.isin_infer_mode() )
+            jaxassert( Mask.isin_infer_mode() )
 
             X_deX1 = X
-            assert(len(X_deX1.shape) == 2 and X_deX1.shape[1] == 1)
+            jaxassert(jnp.logical_and(len(X_deX1.shape) == 2, X_deX1.shape[1] == 1))
 
             X_deX1 = self.layer_norm1(e=X_deX1[:,0])[:, None]
-
-            #get current kv-cache for mhsa
-            mha_kv_cache = kv_cache[0]
-            v_deX1, mha_kv_cache = self.mhsa(X=X_deX1, Mask=Mask, kv_cache=mha_kv_cache)
-            #update kv-cache of mhsa
-            kv_cache[0] = mha_kv_cache
-            
-            X_deX1 = X_deX1 + v_deX1
+            Vtilda_deX1, mhsa_kv_cache = self.mhsa(X=X_deX1, Mask=Mask, kv_cache=kv_cache.mhsa_kv_cache)
+            X_deX1 = X_deX1 + Vtilda_deX1
             X_deX1 = self.layer_norm2(e=X_deX1[:,0])[:, None]
-            X_deX1 = X_deX1 + self.Wmlp2_deXdmlp @ self.act_mlp1(\
-                self.Wmlp1_dmlpXde@X_deX1 + self.bmlp1_dmlp\
-            ) + self.bmlp2_de
-            return X_deX1, kv_cache
+            X_deX1 = X_deX1 + (\
+                self.Wmlp2_deXdmlp @ self.act_mlp1(\
+                self.Wmlp1_dmlpXde @ X_deX1 + self.bmlp1_dmlpX1\
+                ) + self.bmlp2_deX1\
+            )
+            return X_deX1, DecoderKVCache(mhsa_kv_cache=mhsa_kv_cache)
             
 
 
     def get_id(self,) -> int:
-        return self._id
+        return self.id
 ##END_CLASS
 
+#---------------------------------------------
 
 class DTransformer(nnx.Module):
     r"""Class encapsulating the Decoder-only Transformer described
@@ -312,12 +344,15 @@ class DTransformer(nnx.Module):
         #Final Layer:
         matrix_softmax_f : Optional[MatrixSoftmax_t] = partial(nnx.softmax, axis=0),\
         #All other params:
-        param_dtype : Optional[Any] = jnp.float32,\
+        param_dtype : Optional[Type] = jnp.float32,\
         param_init : Optional[callable] = default_param_init,\
     ):
         r"""Initialize the DTransformer. 
         Arguments are self-explanatory.
         """
+
+        self.lmax = nnx.Variable(l_max)
+        self.Nv = nnx.Variable(N_v)
 
         k1, k2, k3, k4 = jax.random.split(jax_prng_key, 4)
 
@@ -362,26 +397,37 @@ class DTransformer(nnx.Module):
         return
 
 
-    def init_kv_cache(self, init_buffer_size : int, max_buffer_size : int, prealloc_cache : bool) -> DTransformerKVCache:
+    def init_kv_cache(self,\
+        init_buffer_size : int,\
+        max_buffer_size : int,\
+        prealloc_cache : bool,\
+    ) -> DTransformerKVCache:
         r"""Initialize the KV caches of all the decoder blocks in this transformer architecture.
 
         Return a map from decoder_id to KVCache where decoder_id is the unique integer identifier
         of each decoder block.
         """
-        return dict(zip(\
-            [d.get_id() for d in self.decoder_blocks],\
-            [d.init_kv_cache(init_buffer_size=init_buffer_size, max_buffer_size=max_buffer_size, prealloc_cache=prealloc_cache)\
-              for d in self.decoder_blocks]\
-        ))
+
+        @nnx.vmap(in_axes=(0), out_axes=(0))
+        def init_decoder_kv_cache(decoder):
+            return decoder.init_kv_cache(init_buffer_size, max_buffer_size, prealloc_cache)
+        decoder_kv_caches = init_decoder_kv_cache(self.decoder_blocks)
+        
+        return DTransformerKVCache(decoder_kv_caches=decoder_kv_caches)
 
     @staticmethod
     def reset_kv_cache(kv_cache : DTransformerKVCache) -> DTransformerKVCache:
-        for k in kv_cache.keys():
-            kv_cache[k] = kv_cache[k].reset_kv_cache()
-        return kv_cache
+
+        @nnx.vmap(in_axes=(0), out_axes=(0))
+        def reset_decoder_kv_cache(decoder_kv_cache):
+            return decoder_kv_cache.reset_kv_caches()
+
+        decoder_kv_caches = reset_decoder_kv_cache(kv_cache.decoder_kv_caches)
+        return DTransformerKVCache(decoder_kv_caches=decoder_kv_caches)
+    
 
     @staticmethod
-    def get_decoder_fwd_pass_fn(infer : Optional[bool] = False):
+    def get_decoder_fwd_pass_fn(infer : Optional[bool] = False) -> Callable:
         if not infer:
             @staticmethod
             @nnx.scan(in_axes=(0, nnx.Carry, None), out_axes=nnx.Carry)
@@ -396,17 +442,16 @@ class DTransformer(nnx.Module):
             return decoder_fwd_pass
         else:
             @staticmethod
-            @nnx.scan(in_axes=(0, nnx.Carry, None, nnx.Carry), out_axes=(nnx.Carry, nnx.Carry))
+            @nnx.scan(in_axes=(0, nnx.Carry, None, 0), out_axes=(nnx.Carry, 0))
             def decoder_fwd_pass(\
                 decoder : _Decoder,\
                 X : Sequence_t,\
                 Mask : AttentionMaskBase,\
-                kv_cache : DTransformerKVCache,\
+                decoder_kv_cache : DTransformerKVCache,\
             ) -> tuple[Sequence_t, KVCache]:
-                decoder_kv_cache = kv_cache[decoder.get_id()]
-                X, decoder_kv_cache_updated = decoder(X=X, Mask=Mask, kv_cache=decoder_kv_cache)
-                kv_cache[decoder.get_id()] = decoder_kv_cache_updated
-                return X, kv_cache
+                X, decoder_kv_cache\
+                    = decoder(X=X, Mask=Mask, kv_cache=decoder_kv_cache)
+                return X, decoder_kv_cache
 
             return decoder_fwd_pass
     
@@ -425,10 +470,11 @@ class DTransformer(nnx.Module):
         )
 
     def forward(self,\
-        x_tokids : jax.Array,\
+        x_tokids : Array,\
         Mask : AttentionMaskBase,\
         kv_cache : Optional[DTransformerKVCache] = None,\
-    ) -> Matrix | tuple[Vector, DTransformerKVCache]:
+        curr_seqlen : int = None,\
+    ) -> Matrix | tuple[Array, DTransformerKVCache]:
         r"""Forward pass of the DTransformer as described in steps 1-11 of ``Algorithm 10``
         presented in the following paper:
 
@@ -484,7 +530,8 @@ class DTransformer(nnx.Module):
         """
 
         if kv_cache is None:
-            assert(not Mask.isin_infer_mode())
+            jaxassert(jnp.logical_not(Mask.isin_infer_mode()))
+
             lx = x_tokids.shape[0]
             X_lxXde = jax.vmap(\
                 lambda x, t: self.We_deXNv[:, x] + self.Wp_deXlmax[:, t],\
@@ -506,31 +553,36 @@ class DTransformer(nnx.Module):
             return P_NvXlx
         else:
             #in infer mode.
-            assert(Mask.isin_infer_mode())
+            jaxassert(Mask.isin_infer_mode())
+            jaxassert(jnp.logical_and(len(x_tokids.shape) == 1, x_tokids.shape[0] ==1))
+
             x_last = x_tokids[-1]
-            x_de = self.We_deXNv[:, x_last] + self.Wp_deXlmax[:, len(x_tokids)]
-            x_dex1, updated_kv_cache = DTransformer.get_decoder_fwd_pass_fn(infer=True)(\
+            x_de = self.We_deXNv[:, x_last] + self.Wp_deXlmax[:, curr_seqlen]
+            x_dex1, decoder_kv_caches = DTransformer.get_decoder_fwd_pass_fn(infer=True)(\
                 decoder=self.decoder_blocks,\
                 X=x_de[:, None],\
                 Mask=Mask,\
-                kv_cache=kv_cache,\
+                decoder_kv_cache=kv_cache.decoder_kv_caches,\
             )
 
             x_dex1 = self.layer_norm_f(e=x_dex1[:,0])[:, None]
             P_NvX1 = self.matrix_softmax_f(self.Wu_NvXde @ x_dex1)
             p_Nv = P_NvX1[:, 0]
-            return p_Nv, updated_kv_cache
+            return p_Nv, DTransformerKVCache(decoder_kv_caches=decoder_kv_caches)
         
 
-    def infer(self,\
+    @staticmethod
+    def infer(\
+        transformer : "DTransformer",\
         jax_prng_key : JAX_PRNG_KEY,\
-        x_tokids : jax.Array,\
-        l_gen : int,\
+        prompt_x_tokids : Array,\
+        l_gen_max : int,\
+        eos_token_id : int,\
         Mask : AttentionMaskBase,\
-        tau : Optional[float] = 1.,\
-        kv_cache : Optional[DTransformerKVCache] = None,\
-        prealloc_cache : Optional[bool] = False,\
-    ) -> Sequence_t | tuple[Sequence_t, ...]:
+        tau : Optional[float],\
+        _test_infer_impl : Optional[bool] = False,\
+        _test_x_tokids : Optional[Array] = None,\
+    ) -> tuple[Sequence_t, ...]:
         r"""Prompting a trained model and using it for prediction.
 
         Implementation of the `Algorithm 14` presented in the following paper:
@@ -542,7 +594,7 @@ class DTransformer(nnx.Module):
             jax_prng_key:
                 (jax.Array) jax PRNG key used for random sampling step in the autoregressive generation.
 
-            x_tokids:
+            prompt_x_tokids:
                 (jax.Array) The prompt sequence: an array of shape (lx,) containing the token ids, i.e., elements
                 in the set :math:`{1, 2, ..., Nv}` where :math:`Nv \in \mathbb{N}` is the
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
@@ -554,9 +606,13 @@ class DTransformer(nnx.Module):
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
                     fed as an argument to this transformer.
             
-            l_gen:
+            l_gen_max:
                 (int) the maximum allowable length of the generated sequence.
             
+            eos_token_id:
+                (int) an integer denoting the token of `eos_token` (i.e., the end-of-sentence) used
+                while training this transformer model.
+                
             Mask:
                 An instance of the AttentionMaskBase (data)class containing the logic to 
                 obtain the the Attention Mask to be used by the Multi-headed Self-Attention
@@ -567,56 +623,171 @@ class DTransformer(nnx.Module):
 
                 tau = 1 => faithful sampling.
                 tau = jnp.inf => uniform sampling.
-
-            kv_cache:
-                KVCache to be used during inference. A value of `None` implies that 
-                the KVCache should be allocated inside the call to this function.
-
-            prealloc_cache:
-                (bool) is `kv_cache` is not already initialized, we will have to init it inside this function.
-                When `prealloc_cache` is = True, we init the kv caches by preallocating maximum memory they will
-                need to hold all the keys and values in them. This typically means they will hold "max_context_length"
-                number of keys and values. Note that "prealloc_cache" = True in case the inference is done inside a 
-                jit-compiled codepath, which could be the case if we are sampling multiple responses for a given prompt 
-                (such as in the case in RL-based model generation).
             
         Returns:
             The autoregressively sampled sequence for the input prompt `x_tokids`, along with
             any other bookkeeping information.
         """
 
-        assert( Mask.isin_infer_mode() )
+        jaxassert( Mask.isin_infer_mode() )
 
-        if kv_cache is None:
-            kv_cache = self.init_kv_cache(\
-                init_buffer_size=min(32, self.l_max),\
-                max_buffer_size=self.l_max,\
-                prealloc_cache=prealloc_cache\
+        if _test_infer_impl: jaxassert( _test_x_tokids is not None)
+
+        #Initilize the KV caches with the Keys and Values of the prompt sequence.
+        kv_cache = transformer.init_kv_cache(\
+            init_buffer_size=l_gen_max,\
+            max_buffer_size=l_gen_max,\
+            prealloc_cache=True,\
+        )
+
+        #
+        # First, we populate the kv cache by running the transformer over the prompt sequence through it.
+        # but we don't generate/sample anything in this stage.
+        #
+        @nnx.scan(in_axes=(None, 0, None, 0, nnx.Carry), out_axes=(nnx.Carry))
+        def populate_kv_cache(transformer, x_tok, mask, curr_seqlen, carry):
+            kv_cache, _ = carry
+            p_Nv, kv_cache = transformer.forward(\
+                x_tokids=x_tok, Mask=mask,\
+                kv_cache=kv_cache, curr_seqlen=curr_seqlen,\
             )
+            return (kv_cache, p_Nv)
 
+        (kv_cache, last_p_Nv) = populate_kv_cache(\
+            transformer=transformer,\
+            x_tok=prompt_x_tokids[:, None],\
+            mask=Mask,\
+            curr_seqlen=jnp.arange(len(prompt_x_tokids)),\
+            carry=(kv_cache, jnp.zeros(transformer.Nv)),\
+        )
+
+        #
+        # Second, we generate new sequence:
+        #
         def body_fn(inp):
-            x, kv_cache, jax_prng_key, i = inp
+            (\
+                transformer,\
+                jax_prng_key,\
+                mask,
+                p_N,\
+                kv_cache,\
+                curr_x_tokids, curr_write_index, n_writes,\
+                _test_x_tokids, _i, _P_NvxL,\
+            ) = inp
 
-            p_N, new_kv_cache = self.forward(x_tokids=x, Mask=Mask, kv_cache=kv_cache)
-            p_N = jnp.where(jnp.isinf(tau),\
+            # sample from current P[]
+            q_N = jnp.where(jnp.isinf(tau),\
                         jnp.full_like(p_N, 1./p_N.shape[0]),\
                         jnp.power(p_N, 1./tau)\
                     )
-            k = jax.random.fold_in(key=jax_prng_key, data=i)
-            sampled_toks = sample_tokens(jax_prng_key=k, p_N=p_N, n=1)
-            new_x = jnp.concatenate([x, sampled_toks])
-            return new_x, new_kv_cache, jax_prng_key, i+1
+            k = jax.random.fold_in(key=jax_prng_key, data=n_writes)
+            if not _test_infer_impl:
+                sampled_tok = sample_tokens(jax_prng_key=k, p_N=q_N, n=1)
+            else:
+                sampled_tok = jnp.array([_test_x_tokids[_i]])
 
+            # update the preallocated buffer with the sampled token
+            curr_x_tokids = curr_x_tokids.at[curr_write_index].set(sampled_tok[0])
+            
+            # update the probs.
+            p_N, kv_cache\
+                = transformer.forward(\
+                    x_tokids=sampled_tok,\
+                    Mask=mask,\
+                    kv_cache=kv_cache,\
+                    curr_seqlen=curr_write_index,\
+                )
+
+            if _test_infer_impl:
+                _P_NvxL = _P_NvxL.at[:, _i].set(p_N)
+            
+            return (\
+                transformer,\
+                jax_prng_key,\
+                mask,\
+                p_N,\
+                kv_cache,\
+                curr_x_tokids, curr_write_index+1, n_writes+1,\
+                _test_x_tokids, _i+1, _P_NvxL,\
+            )
+        
         def cond_fn(inp):
-            x, kv_cache, jax_prng_key, i = inp
-            return i < l_gen
+            (\
+                transformer,\
+                jax_prng_key,\
+                mask,
+                p_N,\
+                kv_cache,\
+                curr_x_tokids, curr_write_index, n_writes,\
+                _test_x_tokids, _i, _P_NvxL,\
+            ) = inp
+            if not _test_infer_impl:
+                return jnp.logical_and(\
+                    n_writes < l_gen_max,\
+                    curr_x_tokids[curr_write_index-1] != eos_token_id,\
+                )
+            else:
+                return _i < len(_test_x_tokids)
 
-        init_val = (x_tokids, kv_cache, jax_prng_key, 0)
-        final_val = jax.lax.while_loop(cond_fun=cond_fn, body_fun=body_fn, init_val=init_val)
-        final_x, final_kv_cache, _, final_i = final_val
+        
+        curr_x_toks = jnp.concatenate([\
+            prompt_x_tokids,\
+            jnp.zeros(shape=(l_gen_max,), dtype=prompt_x_tokids.dtype),\
+        ], axis=0)
+        start_write_index = len(prompt_x_tokids)
+        n_writes = 0
 
-        output_seq = final_x[len(x_tokids):]
-        return output_seq, final_kv_cache, final_i
+        if _test_infer_impl:
+            _P_NvxL = jnp.zeros(shape=(transformer.Nv, l_gen_max))
+        else:
+            _P_NvxL = None
+        
+        init_val = (\
+            transformer,\
+            jax_prng_key,\
+            Mask,\
+            last_p_Nv,\
+            kv_cache,\
+            curr_x_toks, start_write_index, n_writes,\
+            _test_x_tokids, 0, _P_NvxL,\
+        )
+        if True:
+            final_val = nnx.while_loop(cond_fun=cond_fn, body_fun=body_fn, init_val=init_val)
+        else:
+            final_val = init_val
+            while cond_fn(final_val):
+                final_val = body_fn(final_val)
+
+        (\
+            _, _, _, last_p_Nv, kv_cache,\
+            curr_x_toks, final_write_index, n_writes,\
+            _test_x_tokids, _i, _P_NvxL,\
+         ) = final_val
+
+        if _test_infer_impl:
+            infer_P_NvxL = _P_NvxL[:, :_i]
+            fwd_P_NvXLlong = transformer.forward(\
+                x_tokids=jnp.concatenate([prompt_x_tokids, _test_x_tokids], axis=0),\
+                Mask=Mask.set_infer_mode(False),\
+            )
+            fwd_P_NvXL = fwd_P_NvXLlong[:, len(prompt_x_tokids):]
+            allclose = jnp.allclose(infer_P_NvxL, fwd_P_NvXL)
+            print("\n--->> ALLCLOSE: ", allclose, "\n")
+            if not allclose:
+                print("\n\n INFER vs FWD match failed. Showing limited preview of the probabilities ->")
+                print("infer_P_NvxL.shape, fwd_P_NvXL.shape -> ", infer_P_NvxL.shape, fwd_P_NvXL.shape)
+                print('\n INFER:')
+                print(infer_P_NvxL[:5, :5])
+                print('\n FWD:')
+                print(fwd_P_NvXL[:5, :5])
+
+
+
+        start = start_write_index
+        end = final_write_index
+        output_seq = curr_x_toks.at[start:end].get()
+        #return curr_x_toks, start, end
+        return output_seq
     
 
     @staticmethod
@@ -672,25 +843,25 @@ class DTransformer(nnx.Module):
             (tuple) the input model but with updated parameters along with any other info of interest (such as training loss, etc.)
         """
 
-        assert(not Mask.isin_infer_mode())
+        jaxassert(jnp.logical_not( Mask.isin_infer_mode()))
 
         lx = x_tokids_Nxlx.shape[1]
 
         def loss_to_minimize(\
             model : "DTransformer",\
-            x_tokids_lx : Vector,\
+            x_tokids_lx : Array,\
             Mask : AttentionMaskBase,\
         ) -> float:
             P_NvXlx = model.forward(\
                 x_tokids=x_tokids_lx,\
                 Mask=Mask,\
             )
-            def f(c : tuple[float, Matrix], i : tuple[float, int]) -> tuple[tuple[float, Matrix], float]:
-                lt, P_NvXlx = c
-                xtp1, t = i
-                lt = lt + jnp.log(P_NvXlx[xtp1,t])
-                return (lt, P_NvXlx), lt
-            loglikelihood, _ = jax.lax.scan(\
+            def f(c : tuple[float, Matrix], i : tuple[int, int]) -> tuple[tuple[float, Matrix], float]:
+                curr_sumLogLL, P_NvXlx = c
+                x_tok_tPlus1, t = i
+                new_sumLogLL = curr_sumLogLL + jnp.log(P_NvXlx[x_tok_tPlus1,t])
+                return (new_sumLogLL, P_NvXlx), new_sumLogLL
+            (loglikelihood, _), _ = jax.lax.scan(\
                 f=f,\
                 init=(0., P_NvXlx),\
                 xs=(x_tokids_lx[1:], jnp.arange(lx-1))\
@@ -701,7 +872,7 @@ class DTransformer(nnx.Module):
 
         def process_data(\
             carry : tuple["DTransformer", nnx.Optimizer, tuple[AttentionMaskBase, ...]],\
-            inp : tuple[Vector, Vector],\
+            inp : Array,\
         ) -> tuple[tuple["DTransformer", nnx.Optimizer], Any]:
             model, optimizer, attn_masks = carry
             x_tokids_lx = inp
