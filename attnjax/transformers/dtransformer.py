@@ -37,7 +37,7 @@ from ..utils.samplers import sample_tokens
 
 default_param_init = jax.nn.initializers.lecun_normal()
 
-#---------------------------------------------
+
 
 @partial(jax.tree_util.register_dataclass,
             data_fields=['mhsa_kv_cache'],
@@ -47,13 +47,12 @@ default_param_init = jax.nn.initializers.lecun_normal()
 class DecoderKVCache:
     mhsa_kv_cache : KVCache # Batched KVCache
 
-    def reset_kv_caches(self,) -> "DecoderKVCache":
+    def reset_kv_cache(self,) -> "DecoderKVCache":
         return DecoderKVCache(
             mhsa_kv_cache=self.mhsa_kv_cache.reset(),\
         )
 ##END_CLASS
 
-#---------------------------------------------
 
 @partial(jax.tree_util.register_dataclass,
             data_fields=['decoder_kv_caches'],
@@ -63,16 +62,14 @@ class DecoderKVCache:
 class DTransformerKVCache:
     decoder_kv_caches : DecoderKVCache # Batched DecoderKVCaches
 
-    def reset_kv_caches(self,) -> "DTransformerKVCache":
+    def reset_kv_cache(self,) -> "DTransformerKVCache":
         return DTransformerKVCache(\
-            decoder_kv_caches=self.decoder_kv_caches.reset_kv_caches(),\
+            decoder_kv_caches=self.decoder_kv_caches.reset_kv_cache(),\
         )
 ##END_CLASS
 
-#---------------------------------------------
 
-
-class _Decoder(nnx.Module):
+class Decoder(nnx.Module):
     r"""Class encapsulating the Decoder layer of the Decoder-only Transformer described
     in steps 5-8 of the `Algorithm 10` presented in the following paper:
         
@@ -202,10 +199,7 @@ class _Decoder(nnx.Module):
         return
 
     def init_kv_cache(self, init_buffer_size : int, max_buffer_size : int, prealloc_cache : bool) -> DecoderKVCache:
-        r"""Initialize the KV caches of all the decoder blocks in this transformer architecture.
-
-        Return a map from decoder_id to KVCache where decoder_id is the unique integer identifier
-        of each decoder block.
+        r"""Initialize the KV caches of all the attention blocks inside this Decoder.
         """
         mhsa_kv_cache = self.mhsa.init_kv_cache(\
                     init_buffer_size=init_buffer_size,\
@@ -217,16 +211,14 @@ class _Decoder(nnx.Module):
                 
     @staticmethod
     def reset_kv_cache(kv_cache : DecoderKVCache) -> DecoderKVCache:
-        for k in kv_cache.keys():
-            kv_cache[k] = kv_cache[k].reset_kv_cache()
-        return kv_cache
+        return kv_cache.reset_kv_cache()
 
     
     def __call__(self,\
         X : Sequence_t,\
         Mask : AttentionMaskBase,\
         kv_cache : Optional[DecoderKVCache] = None,\
-    ) -> Sequence_t | tuple[Sequence_t, KVCache]:
+    ) -> Sequence_t | tuple[Sequence_t, DecoderKVCache]:
         r"""Run the Decoder block across a given sequences ``X`` with Attention
         mask matrices ``Mask_sa``.
 
@@ -245,8 +237,6 @@ class _Decoder(nnx.Module):
 
             kv_cache:
                 KV cache for this decoder block; used when running it in "inference" mode.
-                It is a map from an interger to KVCache, where the integer is the unique integer
-                id of the constituent Attention/Multi-Headed Attention blocks.
             
         Returns:
             When `kv_cache is None`:
@@ -300,14 +290,8 @@ class _Decoder(nnx.Module):
                 ) + self.bmlp2_deX1\
             )
             return X_deX1, DecoderKVCache(mhsa_kv_cache=mhsa_kv_cache)
-            
-
-
-    def get_id(self,) -> int:
-        return self.id
 ##END_CLASS
 
-#---------------------------------------------
 
 class DTransformer(nnx.Module):
     r"""Class encapsulating the Decoder-only Transformer described
@@ -360,8 +344,8 @@ class DTransformer(nnx.Module):
         self.Wu_NvXde   = _init_params(k3, shape=(N_v, d_e)) ## is set to the transpose of We_deXNv by many.
         
         @nnx.vmap(in_axes=(0), out_axes=(0))
-        def create_decoder(jax_prng_key, decoder_id) -> _Decoder:
-            return _Decoder(
+        def create_decoder(jax_prng_key, decoder_id) -> Decoder:
+            return Decoder(
                 id=decoder_id,\
                 h_sa=h_sa_dec,\
                 d_e=d_e,\
@@ -398,15 +382,16 @@ class DTransformer(nnx.Module):
         max_buffer_size : int,\
         prealloc_cache : bool,\
     ) -> DTransformerKVCache:
-        r"""Initialize the KV caches of all the decoder blocks in this transformer architecture.
-
-        Return a map from decoder_id to KVCache where decoder_id is the unique integer identifier
-        of each decoder block.
+        r"""Initialize the KV caches of all the decoder blocks.
         """
 
         @nnx.vmap(in_axes=(0), out_axes=(0))
-        def init_decoder_kv_cache(decoder):
-            return decoder.init_kv_cache(init_buffer_size, max_buffer_size, prealloc_cache)
+        def init_decoder_kv_cache(decoder : Decoder):
+            return decoder.init_kv_cache(\
+                init_buffer_size=init_buffer_size,\
+                max_buffer_size=max_buffer_size,\
+                prealloc_cache=prealloc_cache,\
+            )
         decoder_kv_caches = init_decoder_kv_cache(self.decoder_blocks)
         
         return DTransformerKVCache(decoder_kv_caches=decoder_kv_caches)
@@ -416,7 +401,7 @@ class DTransformer(nnx.Module):
 
         @nnx.vmap(in_axes=(0), out_axes=(0))
         def reset_decoder_kv_cache(decoder_kv_cache):
-            return decoder_kv_cache.reset_kv_caches()
+            return decoder_kv_cache.reset_kv_cache()
 
         decoder_kv_caches = reset_decoder_kv_cache(kv_cache.decoder_kv_caches)
         return DTransformerKVCache(decoder_kv_caches=decoder_kv_caches)
@@ -425,7 +410,7 @@ class DTransformer(nnx.Module):
     @staticmethod
     @nnx.scan(in_axes=(0, nnx.Carry, None), out_axes=nnx.Carry)
     def decoder_fwd_pass(\
-        decoder : _Decoder,\
+        decoder : Decoder,\
         X : Sequence_t,\
         Mask : AttentionMaskBase,\
     ) -> Sequence_t:
@@ -434,7 +419,7 @@ class DTransformer(nnx.Module):
 
     @nnx.scan(in_axes=(0, nnx.Carry, None, 0), out_axes=(nnx.Carry, 0))
     def decoder_fwd_pass_infer(\
-        decoder : _Decoder,\
+        decoder : Decoder,\
         X : Sequence_t,\
         Mask : AttentionMaskBase,\
         decoder_kv_cache : DTransformerKVCache,\
@@ -577,7 +562,7 @@ class DTransformer(nnx.Module):
         l_gen_max : int,\
         eos_token_id : int,\
         Mask : AttentionMaskBase,\
-        tau : Optional[float],\
+        tau : float,\
         _test_infer_impl : Optional[bool] = False,\
         _test_x_tokids : Optional[Array] = None,\
     ) -> tuple[Sequence_t, ...]:
@@ -648,7 +633,7 @@ class DTransformer(nnx.Module):
         #
         # Second, we generate new sequence:
         #
-        def body_fn(inp):
+        def body_fn(inp : tuple[DTransformer, ...]):
             (\
                 transformer,\
                 jax_prng_key,\

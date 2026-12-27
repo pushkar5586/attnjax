@@ -30,7 +30,7 @@ from time import time
 from pprint import pprint
 
 
-from attnjax.transformers.dtransformer import DTransformer, _Decoder
+from attnjax.transformers.dtransformer import DTransformer, Decoder
 from attnjax.core.mask import CausalSequenceAttentionMask
 
 
@@ -60,7 +60,7 @@ print("size of the transformer: ", str(sys.getsizeof(dtransformer)))
 
 
 
-decoder = _Decoder(
+decoder = Decoder(
     id=1,\
     h_sa=2,\
     d_e=5,\
@@ -137,7 +137,7 @@ if False:
     exit(0)
 
 
-if False:
+if True:
     lst = []
     for _ in range(1):
         b4=time()
@@ -162,7 +162,7 @@ if False:
 
 
 
-if True:
+if False:
     import optax
 
     # Initialize parameters of the model.

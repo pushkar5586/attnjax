@@ -8,13 +8,13 @@
 
 * ~~`infer()` and KV Cache support in `EDTransformer` (in `attnjax/transformers/edtransformer.py`).~~
 
-* Read the full code for `DTransformer` to catch logical mistakes.
+* ~~Read the full code for `DTransformer` to catch logical mistakes.~~
 
 * Read the full code for `EDTransformer` to catch logical mistakes.
 
-* Read the full code for `ETransformer` to catch logical mistakes.
+* ~~Read the full code for `ETransformer` to catch logical mistakes.~~
 
-* Test the `DTransformer` code (what to compare its output with?).
+* ~~Test the `DTransformer` code (what to compare its output with?).~~
 
 * Begin training a `DTransformer` model on simple arithmetic expressions. (No need to have `NanoGPT`.)
 

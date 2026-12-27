@@ -33,7 +33,7 @@ from ..core.mask import AttentionMaskBase
 default_param_init = jax.nn.initializers.lecun_normal()
 
 
-class _Encoder(nnx.Module):
+class Encoder(nnx.Module):
     r"""Class encapsulating the Encoder layer of the Encoder-Decoder Transformer described
     in steps 5-8 of the `Algorithm 8` presented in the following paper:
         
@@ -247,7 +247,7 @@ class ETransformer(nnx.Module):
 
         @nnx.vmap(in_axes=(0), out_axes=(0))
         def create_encoder(jax_prng_key):
-            return _Encoder(
+            return Encoder(
                 h=h_enc,\
                 d_e=d_e,\
                 d_mlp=d_mlp_enc,\
@@ -284,7 +284,7 @@ class ETransformer(nnx.Module):
     @staticmethod
     @nnx.scan(in_axes=(0, nnx.Carry, None), out_axes=nnx.Carry)
     def encoder_fwd_pass(\
-        encoder : _Encoder,\
+        encoder : Encoder,\
         Z : Sequence_t,\
         Mask : AttentionMaskBase,\
     ):
