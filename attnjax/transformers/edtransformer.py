@@ -1257,8 +1257,8 @@ class EDTransformer(nnx.Module):
 
         def loss_to_minimize(\
             model : "EDTransformer",\
-            x_tokids_lx : Vector,\
-            z_tokids_lz : Vector,\
+            x_tokids_lx : Array,\
+            z_tokids_lz : Array,\
             Mask_enc : AttentionMaskBase,\
             Mask_dec_sa : AttentionMaskBase,\
             Mask_dec_ca : AttentionMaskBase,\
@@ -1271,11 +1271,11 @@ class EDTransformer(nnx.Module):
                 Mask_dec_ca=Mask_dec_ca,\
             )
             def f(c : tuple[float, Matrix], i : tuple[float, int]) -> tuple[tuple[float, Matrix], float]:
-                lt, P_NvXlx = c
+                currLogLLsum, P_NvXlx = c
                 xtp1, t = i
-                lt = lt + jnp.log(P_NvXlx[xtp1,t])
-                return (lt, P_NvXlx), lt
-            loglikelihood, _ = jax.lax.scan(\
+                numLogLLsum = currLogLLsum + jnp.log(P_NvXlx[xtp1,t])
+                return (numLogLLsum, P_NvXlx), numLogLLsum
+            (loglikelihood, _), _ = jax.lax.scan(\
                 f=f,\
                 init=(0., P_NvXlx),\
                 xs=(x_tokids_lx[1:], jnp.arange(lx-1))\
@@ -1284,31 +1284,32 @@ class EDTransformer(nnx.Module):
 
         val_and_grad_fn = nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False)
 
+        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
         def process_data(\
             carry : tuple["EDTransformer", nnx.Optimizer, tuple[AttentionMaskBase, ...]],\
-            inp : tuple[Vector, Vector],\
+            inp : tuple[Array, Array],\
         ) -> tuple[tuple["EDTransformer", nnx.Optimizer], Any]:
             model, optimizer, attn_masks = carry
             x_tokids_lx, z_tokids_lz = inp
             loss, grads = val_and_grad_fn(model, x_tokids_lx, z_tokids_lz, *attn_masks)
             optimizer.update(model, grads)
             return (model, optimizer, attn_masks), loss
-        
+
+        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
         def process_epoch(\
             carry : tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix, tuple[AttentionMaskBase, ...]],\
             inp : int,\
         ) -> tuple[tuple["EDTransformer", nnx.Optimizer, Matrix, Matrix], Any]:
             model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks = carry
-            (model, optimizer, _), to_acc \
-                = jax.lax.scan(\
-                    f=process_data,\
-                    init=(model, optimizer, attn_masks),\
-                    xs=(x_tokids_Nxlx, z_tokids_Nxlz),\
+            (model, optimizer, _), losses_nData \
+                = process_data(\
+                    carry=(model, optimizer, attn_masks),\
+                    inp=(x_tokids_Nxlx, z_tokids_Nxlz),\
                 )
-            return (model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks), to_acc
+            return (model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks), losses_nData
 
         attn_masks = (Mask_enc, Mask_dec_sa, Mask_dec_ca)
         init_data = (model, optimizer, x_tokids_Nxlx, z_tokids_Nxlz, attn_masks)
-        (final_model, *_), _ = jax.lax.scan(f=process_epoch, init=init_data, xs=jnp.arange(n_epochs))
-        return final_model
+        (final_model, *_), losses_nEpochsXnData = process_epoch(carry=init_data, inp=jnp.arange(n_epochs))
+        return final_model, losses_nEpochsXnData
 ##END_CLASS

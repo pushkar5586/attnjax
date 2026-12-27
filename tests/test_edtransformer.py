@@ -123,7 +123,7 @@ if False:
     exit(0)
 
 
-if True:
+if False:
     lst = []
     for _ in range(1):
         b4=time()
@@ -148,4 +148,63 @@ if True:
     print("mean time elapsed: ", np.array(lst).mean())
     print("output_seq.shape: ", output_seq.shape)
 
+if True:
+    import optax
+    
+    # Initialize parameters of the model.
+    param_model = nnx.clone(edtransformer)
+
+    # 1. Initialize parameters of the optimizer.
+    start_learning_rate = 1e-3
+    base_optimizer = optax.adam(start_learning_rate)
+    optimizer = nnx.Optimizer(param_model, base_optimizer, wrt=nnx.Param)
+
+    N = 1000
+    lx = 10
+    lz = 25
+    prompt_x_tokids = jnp.arange(start=250, stop=255)
+    if True:
+        x_tokids_Nxlx = jax.random.randint(jax.random.key(10), shape=(N, lx), minval=0, maxval=N_v)
+        z_tokids_Nxlz = jax.random.randint(jax.random.key(8), shape=(N, lz), minval=0, maxval=N_v)
+    else:
+        import numpy as np
+        is_subarray = lambda x, y: (
+            len(x) <= len(y)
+            and np.any(np.all(np.lib.stride_tricks.sliding_window_view(y, len(x)) == x, axis=1))
+        )
+        lst = []
+        for i in range(N):
+            start_int = np.random.randint(low=0, high=N_v-lx, size=1)
+            start_int = start_int[0]
+            x = jnp.arange(start=start_int, stop=start_int+lx)
+            if is_subarray(prompt_x_tokids, x):
+                #print(x)
+                continue
+            else:
+                lst.append(x[None, :])
+        x_tokids_Nxlx = jnp.concatenate(lst, axis=0)
+        print(x_tokids_Nxlx.shape)
+        #print(x_tokids_Nxlx[:5,:])
+        #exit(0)
+
+    b4=time()
+    trained_model, losses_ExN = EDTransformer.train(
+        model=param_model,\
+        optimizer=optimizer,\
+        x_tokids_Nxlx=x_tokids_Nxlx,\
+        z_tokids_Nxlz=z_tokids_Nxlz,\
+        Mask_enc=Mask_enc,\
+        Mask_dec_sa=Mask_dec_sa,\
+        Mask_dec_ca=Mask_dec_ca,\
+        n_epochs=100,\
+    )
+    jax.block_until_ready(trained_model)
+    after=time()
+    print("training took: ", str(after-b4))
+
+    print(losses_ExN.shape)
+    import pandas as pd
+    ax = pd.DataFrame(jnp.ravel(losses_ExN)).plot()
+    fig = ax.get_figure()
+    fig.savefig('fig3.png', dpi=300)
 
