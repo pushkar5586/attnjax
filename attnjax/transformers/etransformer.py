@@ -18,10 +18,11 @@ from ..core.mha import (\
 )
 from ..core.layer_norm import LayerNorm
 
+from ..utils.checks import jaxassert
 from typing import Optional, Any
 from ..core.types import (\
     JAX_PRNG_KEY,\
-    Vector,\
+    Array,\
     Matrix,\
     Sequence_t,\
     MatrixRowwiseSoftmax_t,\
@@ -141,12 +142,12 @@ class _Encoder(nnx.Module):
             return nnx.Param(param_init(jax_prng_key, shape, param_dtype))
         
         self.Wmlp1_dmlpXde = _init_params(jprngkeys[1], shape=(self.dmlp, self.de))
-        self.bmlp1_dmlp    = _init_params(jprngkeys[2], shape=(self.dmlp,1)) if self.use_bias_mlp1\
+        self.bmlp1_dmlpX1    = _init_params(jprngkeys[2], shape=(self.dmlp,1)) if self.use_bias_mlp1\
                                 else Zero(shape=(self.dmlp,1), dtype=param_dtype)
         self.act_mlp1      = act_mlp1
 
         self.Wmlp2_deXdmlp = _init_params(jprngkeys[3], shape=(self.de, self.dmlp))
-        self.bmlp2_de      = _init_params(jprngkeys[4], shape=(self.de,1)) if self.use_bias_mlp2\
+        self.bmlp2_deX1      = _init_params(jprngkeys[4], shape=(self.de,1)) if self.use_bias_mlp2\
                                 else Zero(shape=(self.de,1), dtype=param_dtype)
         
         return
@@ -172,6 +173,8 @@ class _Encoder(nnx.Module):
             :math:`d_e \times l_z` matrix containing the result of applyng this Encoder block.
         """ 
 
+        jaxassert( jnp.logical_not(Mask.isin_infer_mode()) )
+
         Z_deXlz = Z
 
         Z_deXlz = Z_deXlz + self.mhsa(X=Z_deXlz, Mask=Mask)
@@ -180,8 +183,8 @@ class _Encoder(nnx.Module):
             in_axes=(1), out_axes=(1)\
         )(Z_deXlz)
         Z_deXlz = Z_deXlz + self.Wmlp2_deXdmlp @ self.act_mlp1(\
-            self.Wmlp1_dmlpXde @ Z_deXlz + self.bmlp1_dmlp\
-        ) + self.bmlp2_de
+            self.Wmlp1_dmlpXde @ Z_deXlz + self.bmlp1_dmlpX1\
+        ) + self.bmlp2_deX1
         Z_deXlz = jax.vmap(\
             lambda Z_de: self.layer_norm2(e=Z_de),\
             in_axes=(1), out_axes=(1)\
@@ -266,7 +269,7 @@ class ETransformer(nnx.Module):
         self.encoder_blocks = create_encoder(jax.random.split(jprngkeys[3], L_enc))
 
         self.Wf_dfXde = _init_params(jprngkeys[4], shape=(d_f, d_e))
-        self.bf_df    = _init_params(jprngkeys[5], shape=(d_f,1)) if use_bias_f\
+        self.bf_dfX1    = _init_params(jprngkeys[5], shape=(d_f,1)) if use_bias_f\
                             else Zero(shape=(d_f,1), dtype=param_dtype)
         self.act_mlp_f = act_mlp_f
 
@@ -331,6 +334,8 @@ class ETransformer(nnx.Module):
             after looking at the Algorithm 11 of the aforementioned paper.
         """
 
+        jaxassert(jnp.logical_not(Mask_enc.isin_infer_mode()))
+
         lx = x_tokids.shape[0]
         X_lxXde = jax.vmap(\
             lambda x, t: self.We_deXNv[:, x] + self.Wp_deXlmax[:, t],\
@@ -344,7 +349,7 @@ class ETransformer(nnx.Module):
             Mask=Mask_enc\
         )
 
-        X_dfXlx = self.act_mlp_f(self.Wf_dfXde@X_deXlx + self.bf_df)
+        X_dfXlx = self.act_mlp_f(self.Wf_dfXde@X_deXlx + self.bf_dfX1)
         X_dfXlx = jax.vmap(\
             lambda X_df: self.layer_norm_f(e=X_df),\
             in_axes=(1), out_axes=(1)\
@@ -434,61 +439,64 @@ class ETransformer(nnx.Module):
 
         def loss_to_minimize(\
             model : "ETransformer",\
-            x_tokids_lx : Vector,\
+            x_tokids_lx : Array,\
             Mask_enc : AttentionMaskBase,\
             jax_prng_key : jax.Array,\
         ) -> float:
+            # a. mask some tokens in the input sequence.
+            bernoulli_mask_lx  = jax.random.bernoulli(key=jax_prng_key, p=p_mask, shape=(lx,))
+            x_masked_tokids_lx = jnp.where(bernoulli_mask_lx, mask_token_id, x_tokids_lx)
 
-            ##get indices to mask:
-
-            bernoulli_mask = jax.random.bernoulli(key=jax_prng_key, p=p_mask, shape=(lx,))
-            masked_x_tokids_indices = jnp.arange(lx)[bernoulli_mask.astype(bool)]
-            masked_x_tokids_lm = x_tokids_lx[masked_x_tokids_indices] # original tokens that have been masked
-            x_masked_tokids_lx = x_tokids_lx.at[masked_x_tokids_indices].set(mask_token_id) # x sequence with selected tokens masked out
-
+            # b. run the forward pass on the masked sequence.
             P_NvXlx = model.forward(\
                 x_tokids=x_masked_tokids_lx,\
                 Mask_enc=Mask_enc,\
             )
+
+            # c. compute the (negative) loglikelood for masked tokens only.
             def f(c : tuple[float, Matrix], i : tuple[float, int]) -> tuple[tuple[float, Matrix], float]:
                 lt, P_NvXlx = c
-                xtp1, t = i
-                lt = lt + jnp.log(P_NvXlx[xtp1,t])
+                bmask, xt, t = i
+                lt = lt + jnp.where(bmask, jnp.log(P_NvXlx[xt,t]), 0.)
                 return (lt, P_NvXlx), lt
-            loglikelihood, _ = jax.lax.scan(\
+            
+            (loglikelihood, _), _ = jax.lax.scan(\
                 f=f,\
                 init=(0., P_NvXlx),\
-                xs=(masked_x_tokids_lm, masked_x_tokids_indices)\
+                xs=(bernoulli_mask_lx, x_tokids_lx, jnp.arange(lx))\
             )
             return -loglikelihood
 
         val_and_grad_fn = nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False)
 
+        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
         def process_data(\
-            carry : tuple["ETransformer", nnx.Optimizer, tuple[AttentionMaskBase, ...]],\
-            inp : tuple[Vector, Vector, jax.Array, int],\
+            carry : tuple["ETransformer", nnx.Optimizer, tuple[AttentionMaskBase, ...], JAX_PRNG_KEY, int],\
+            inp : Array,\
         ) -> tuple[tuple["ETransformer", nnx.Optimizer], Any]:
-            model, optimizer, attn_masks = carry
-            x_tokids_lx, prng_key, data_index = inp
+            model, optimizer, attn_masks, prng_key, data_index = carry
+            x_tokids_lx = inp
             loss, grads = val_and_grad_fn(model, x_tokids_lx, *attn_masks, jax.random.fold_in(prng_key, data_index))
             optimizer.update(model, grads)
-            return (model, optimizer, attn_masks), loss
-        
+            return (model, optimizer, attn_masks, prng_key, data_index+1), loss
+
+        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
         def process_epoch(\
-            carry : tuple["ETransformer", nnx.Optimizer, Matrix, tuple[AttentionMaskBase, ...], jax.Array],\
+            carry : tuple["ETransformer", nnx.Optimizer, Matrix, tuple[AttentionMaskBase, ...], JAX_PRNG_KEY],\
             inp : int,\
         ) -> tuple[tuple["ETransformer", nnx.Optimizer, Matrix], Any]:
             model, optimizer, x_tokids_Nxlx, attn_masks, jax_prng_key = carry
-            (model, optimizer, _), to_acc \
-                = jax.lax.scan(\
-                    f=process_data,\
-                    init=(model, optimizer, attn_masks),\
-                    xs=(x_tokids_Nxlx, jax_prng_key, jnp.arange(x_tokids_Nxlx.shape[0])) ,\
+            epoch_num = inp
+            jax_prng_key, subkey = jax.random.split(jax_prng_key, 2)
+            (model, optimizer, *_), losses_nData \
+                = process_data(\
+                    carry=(model, optimizer, attn_masks, subkey, 1),\
+                    inp=x_tokids_Nxlx,\
                 )
-            return (model, optimizer, x_tokids_Nxlx, attn_masks), to_acc
+            return (model, optimizer, x_tokids_Nxlx, attn_masks, jax_prng_key), losses_nData
 
-        attn_masks = (Mask_enc, )
+        attn_masks = (Mask_enc,)
         init_data = (model, optimizer, x_tokids_Nxlx, attn_masks, jax_prng_key)
-        (final_model, *_), _ = jax.lax.scan(f=process_epoch, init=init_data, xs=(jnp.arange(n_epochs), jax.random.split(jax_prng_key, num=n_epochs)))
-        return final_model
+        (final_model, *_), losses_nEpochXnData = process_epoch(carry=init_data, inp=jnp.arange(n_epochs))
+        return final_model, losses_nEpochXnData
 ##END_CLASS

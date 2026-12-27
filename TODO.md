@@ -59,9 +59,9 @@
 
 | File              | Read     | Tested |
 | --------          | -------- | -------- |
-| dtransformer.py       |          |       |
-| etransformer.py       |          |       |
-| edtransformer.py       |          |       |
+| dtransformer.py   | Yes      | Yes   |
+| etransformer.py   | Yes      | Yes   |
+| edtransformer.py  |          |       |
 
 
 
