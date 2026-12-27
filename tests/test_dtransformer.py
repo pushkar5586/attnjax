@@ -37,6 +37,7 @@ from attnjax.core.mask import CausalSequenceAttentionMask
 d_z = 25
 d_attn = 5
 d_out = 5
+N_v=500
 
 seed = 1
 
@@ -44,7 +45,7 @@ b4=time()
 dtransformer = DTransformer(
     jax_prng_key=jax.random.key(seed=seed),\
     l_max=10000,\
-    N_v=500,\
+    N_v=N_v,\
     L_dec=2,\
     d_e=5, \
     #Decoder Layer Arguments:
@@ -75,7 +76,7 @@ x_tokids = jnp.arange(L)
 camask = CausalSequenceAttentionMask(infer=False)
 
 
-if True:
+if False:
     b4=time()
     lx = x_tokids.shape[0]
     X_lxXde = jax.vmap(\
@@ -94,10 +95,10 @@ if True:
     print('decoder fwd pass took: ', str(after-b4))
 
 
-if True:
+if False:
     #forward pass:
     t1 = time()
-    if True:
+    if 0:
         time_list = []
         for _ in range(10):
             b4=time()
@@ -106,10 +107,11 @@ if True:
             time_list.append(after-b4)
             print(str(after-b4))
         print("mean forward pass: ", np.array(time_list).mean())
-    elif False:
+    elif 1:
+        lx = 100
         def body_fn(carry, i):
             dtransformer, x_tokids, camask = carry
-            x_tokids = jax.random.randint(jax.random.key(i), shape=(L,), minval=1, maxval=500, dtype=jnp.int32)
+            x_tokids = jax.random.randint(jax.random.key(i), shape=(lx,), minval=1, maxval=500, dtype=jnp.int32)
             P_NvXlx = dtransformer.forward(x_tokids=x_tokids, Mask=camask)
             return carry, (P_NvXlx.shape, jnp.sum(P_NvXlx))
 
@@ -118,7 +120,8 @@ if True:
         jax.block_until_ready(b)
         print(b[1].shape)
     else:
-        x_NXtokids = jax.random.randint(jax.random.key(0), shape=(1000,L), minval=1, maxval=500, dtype=jnp.int32)
+        lx = 100
+        x_NXtokids = jax.random.randint(jax.random.key(0), shape=(1000,lx), minval=1, maxval=500, dtype=jnp.int32)
         @nnx.vmap(in_axes=(None, 0, None), out_axes=(0))
         def batched_forward(model, x_tokids, Mask):
             P = model.forward(x_tokids=x_tokids, Mask=Mask)
@@ -155,3 +158,95 @@ if False:
         print('time elapsed: ', str(after-b4))
     print("time elapsed: ", np.array(lst).mean())
     print("output_seq.shape: ", output_seq.shape)
+
+
+
+
+if True:
+    import optax
+
+    # Initialize parameters of the model.
+    param_model = nnx.clone(dtransformer)
+
+    # 1. Initialize parameters of the optimizer.
+    start_learning_rate = 1e-3
+    base_optimizer = optax.adam(start_learning_rate)
+    optimizer = nnx.Optimizer(param_model, base_optimizer, wrt=nnx.Param)
+
+    N = 1000
+    lx = 10
+    prompt_x_tokids = jnp.arange(start=250, stop=255)
+    if False:
+        x_tokids_Nxlx = jax.random.randint(jax.random.key(10), shape=(N, lx), minval=0, maxval=N_v)
+    else:
+        import numpy as np
+        is_subarray = lambda x, y: (
+            len(x) <= len(y)
+            and np.any(np.all(np.lib.stride_tricks.sliding_window_view(y, len(x)) == x, axis=1))
+        )
+        lst = []
+        for i in range(N):
+            start_int = np.random.randint(low=0, high=N_v-lx, size=1)
+            start_int = start_int[0]
+            x = jnp.arange(start=start_int, stop=start_int+lx)
+            if is_subarray(prompt_x_tokids, x):
+                #print(x)
+                continue
+            else:
+                lst.append(x[None, :])
+        x_tokids_Nxlx = jnp.concatenate(lst, axis=0)
+        print(x_tokids_Nxlx.shape)
+        #print(x_tokids_Nxlx[:5,:])
+        #exit(0)
+
+    b4=time()
+    trained_model, losses_ExN = DTransformer.train(
+        model=param_model,\
+        optimizer=optimizer,\
+        x_tokids_Nxlx=x_tokids_Nxlx,\
+        Mask=camask,\
+        n_epochs=200,\
+    )
+    jax.block_until_ready(trained_model)
+    after=time()
+    print("training took: ", str(after-b4))
+
+    print(losses_ExN.shape)
+    import pandas as pd
+    ax = pd.DataFrame(jnp.ravel(losses_ExN)).plot()
+    fig = ax.get_figure()
+    fig.savefig('fig.png', dpi=300)
+
+
+    
+    untrained_output_seq = DTransformer.infer(\
+        transformer=dtransformer,\
+        jax_prng_key=jax.random.key(2),\
+        prompt_x_tokids=prompt_x_tokids,\
+        l_gen_max=5,\
+        eos_token_id=1000,\
+        Mask=camask.set_infer_mode(infer=True),\
+        tau=1,\
+    )
+    trained_output_seq = DTransformer.infer(\
+        transformer=trained_model,\
+        jax_prng_key=jax.random.key(2),\
+        prompt_x_tokids=prompt_x_tokids,\
+        l_gen_max=5,\
+        eos_token_id=1000,\
+        Mask=camask.set_infer_mode(infer=True),\
+        tau=1,\
+    )
+    trained_output_seq_longer = DTransformer.infer(\
+            transformer=trained_model,\
+            jax_prng_key=jax.random.key(2),\
+            prompt_x_tokids=prompt_x_tokids,\
+            l_gen_max=10,\
+            eos_token_id=1000,\
+            Mask=camask.set_infer_mode(infer=True),\
+            tau=1,\
+        )
+    print('prompt: ', prompt_x_tokids)
+    print('response (untrained): ', untrained_output_seq)
+    print('response (trained): ', trained_output_seq)
+    print('response (trained) longer: ', trained_output_seq_longer)

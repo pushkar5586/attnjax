@@ -841,10 +841,10 @@ class DTransformer(nnx.Module):
                 Mask=Mask,\
             )
             def f(c : tuple[float, Matrix], i : tuple[int, int]) -> tuple[tuple[float, Matrix], float]:
-                curr_sumLogLL, P_NvXlx = c
+                currLogLLsum, P_NvXlx = c
                 x_tok_tPlus1, t = i
-                new_sumLogLL = curr_sumLogLL + jnp.log(P_NvXlx[x_tok_tPlus1,t])
-                return (new_sumLogLL, P_NvXlx), new_sumLogLL
+                newLogLLsum = currLogLLsum + jnp.log(P_NvXlx[x_tok_tPlus1,t])
+                return (newLogLLsum, P_NvXlx), newLogLLsum
             (loglikelihood, _), _ = jax.lax.scan(\
                 f=f,\
                 init=(0., P_NvXlx),\
@@ -852,8 +852,9 @@ class DTransformer(nnx.Module):
             )
             return -loglikelihood
 
-        val_and_grad_fn = nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False)
+        val_and_grad_fn = (nnx.value_and_grad(loss_to_minimize, argnums=0, has_aux=False))
 
+        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
         def process_data(\
             carry : tuple["DTransformer", nnx.Optimizer, tuple[AttentionMaskBase, ...]],\
             inp : Array,\
@@ -863,22 +864,19 @@ class DTransformer(nnx.Module):
             loss, grads = val_and_grad_fn(model, x_tokids_lx, *attn_masks)
             optimizer.update(model, grads)
             return (model, optimizer, attn_masks), loss
-        
+
+        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
         def process_epoch(\
             carry : tuple["DTransformer", nnx.Optimizer, Matrix, tuple[AttentionMaskBase, ...]],\
             inp : int,\
         ) -> tuple[tuple["DTransformer", nnx.Optimizer, Matrix], Any]:
             model, optimizer, x_tokids_Nxlx, attn_masks = carry
-            (model, optimizer, _), to_acc \
-                = jax.lax.scan(\
-                    f=process_data,\
-                    init=(model, optimizer, attn_masks),\
-                    xs=x_tokids_Nxlx,\
-                )
-            return (model, optimizer, x_tokids_Nxlx, attn_masks), to_acc
+            (model, optimizer, _), loss_nData \
+                = process_data(carry=(model, optimizer, attn_masks), inp=x_tokids_Nxlx)
+            return (model, optimizer, x_tokids_Nxlx, attn_masks), loss_nData
 
         attn_masks = (Mask,)
         init_data = (model, optimizer, x_tokids_Nxlx, attn_masks)
-        (final_model, *_), _ = jax.lax.scan(f=process_epoch, init=init_data, xs=jnp.arange(n_epochs))
-        return final_model
+        (final_model, *_), losses_nEpochsXnData = process_epoch(carry=init_data, inp=jnp.arange(n_epochs))
+        return final_model, losses_nEpochsXnData
 ##END_CLASS
