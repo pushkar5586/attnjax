@@ -9,7 +9,7 @@
 [![Python](https://img.shields.io/badge/python-%E2%89%A5%203.10-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![JAX](https://img.shields.io/badge/built%20with-JAX%20%2B%20flax.nnx-f05032)](https://github.com/jax-ml/jax)
 [![License: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
-[![Docs](https://img.shields.io/badge/docs-sphinx-blue)](sphinx_docs/)
+[![Docs](https://img.shields.io/badge/docs-live-blue)](https://pushkar5586.github.io/attnjax/)
 [![Handwritten](https://img.shields.io/badge/code-100%25%20human--written-brightgreen)](#a-note-on-provenance)
 
 <picture>
@@ -77,7 +77,16 @@ pip install -e ".[dev,docs]"
 
 </details>
 
-Requires Python ≥ 3.10, `jax`, `flax`.
+Requires Python ≥ 3.10.
+
+> [!IMPORTANT]
+> The dependencies are pinned exactly — `jax==0.10.2`, `jaxlib==0.10.2`, `flax==0.12.7`. `flax.nnx`
+> imports a private JAX symbol (`jax._src.tree_util._registry`) that later JAX releases removed, so
+> the pair is held at a combination known to work. Installing into an existing environment will
+> change its JAX version; use a fresh virtualenv.
+
+The training example below additionally needs `optax` (`pip install optax`), which is not a
+dependency of the package itself.
 
 ---
 
@@ -287,9 +296,13 @@ Each script selects its backend at the top via `device_type = 'cpu' | 'gpu'`.
 
 ## Documentation
 
-API docs are Sphinx + `furo`, generated from the docstrings (which carry the full argument and shape
-contracts), and published by [`.github/workflows/docs.yml`](.github/workflows/docs.yml) on every push
-to `main`.
+**[pushkar5586.github.io/attnjax](https://pushkar5586.github.io/attnjax/)** — the
+[design notes](https://pushkar5586.github.io/attnjax/design.html) go deeper than the section above,
+and the [API reference](https://pushkar5586.github.io/attnjax/api.html) carries the full argument and
+shape contracts pulled from the docstrings.
+
+The site is Sphinx + `furo`, published by [`.github/workflows/docs.yml`](.github/workflows/docs.yml)
+on every push to `main`.
 
 ```bash
 ./gendocs.sh              # one-shot build into sphinx_docs/_build/html
