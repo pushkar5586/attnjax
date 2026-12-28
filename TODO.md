@@ -20,6 +20,7 @@
 
 * **Dropout**: Support for dropout in your two Attention blocks and any of the transformer models.
 
+* **Transformer API Cleanup**: Define a Transformer abstract class (based on your experience of writing the 3 canonical trasformer implementations) that all current and future transformer implementations could follow.
 
 
 <br>
