@@ -18,7 +18,14 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
-dependencies = ["jax", "flax"]
+dependencies = [
+    "numpy>=2.5.1",
+    "jax>=0.10.2",
+    "jaxlib>=0.10.2,
+    "optax>=0.2.8",
+    "flax>=0.12.7",
+    "jaxtyping>=0.3.11",
+]
 
 [project.optional-dependencies]
 dev = [

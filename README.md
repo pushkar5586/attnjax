@@ -19,6 +19,28 @@
 
 </div>
 
+## Contents
+
+- [Why this exists](#why-this-exists)
+- [Install](#install)
+- [Quickstart](#quickstart)
+  - [A single attention head](#a-single-attention-head)
+  - [Multi-headed cross-attention](#multi-headed-cross-attention)
+  - [A GPT-shaped decoder-only transformer](#a-gpt-shaped-decoder-only-transformer)
+  - [Training (Algorithm 13)](#training-algorithm-13)
+- [What's in the box](#whats-in-the-box)
+- [Design notes](#design-notes)
+  - [Masks carry logic, not matrices](#masks-carry-logic-not-matrices)
+  - [KV caching, as a pytree](#kv-caching-as-a-pytree)
+  - [Pre-norm blocks, scanned](#pre-norm-blocks-scanned)
+  - [Verifying the cached path](#verifying-the-cached-path)
+- [Tests](#tests)
+- [Documentation](#documentation)
+- [Roadmap](#roadmap)
+- [A note on provenance](#a-note-on-provenance)
+- [Reference](#reference)
+- [License](#license)
+
 ---
 
 ## Why this exists
