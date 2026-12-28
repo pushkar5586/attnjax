@@ -27,10 +27,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pandoc
 
       - name: Install dependencies
-        run: pip install -e . sphinx furo nbsphinx ipykernel pypdf pypdfium2 pillow sphinx-copybutton
+        run: pip install -e ".[docs]"
+
+      - name: Check the package imports
+        run: |
+          python -c "import jax, flax; print('jax', jax.__version__, '| flax', flax.__version__)"
+          python -c "import attnjax.core.sa, attnjax.transformers.dtransformer"
 
       - name: Build docs
-        run: sphinx-build -b html sphinx_docs sphinx_docs/_build/html
+        run: |
+          sphinx-build -b html sphinx_docs sphinx_docs/_build/html 2>&1 | tee build.log
+          ! grep -q "failed to import" build.log
         
       - uses: actions/upload-pages-artifact@v3
         with:
