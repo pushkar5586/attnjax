@@ -317,15 +317,14 @@ class ETransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `x`).
 
-                ..note::
+                .. note::
                     Note that if "x" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
                     fed as an argument to this transformer.
             
             Mask_enc:
-                A :math:`lz \times lz`matrix denoting the Attention Mask to be used
-                in the Multi-Headed Self-Attention layer in the Encoder blocks.
+                Attention Mask to be used in the Multi-Headed Self-Attention layer in the Encoder blocks.
 
         Returns:
             A matrix P of shape :math:`Nv \times lx \in (0,1)^{Nv \times lx}` representing a
@@ -397,7 +396,7 @@ class ETransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `x`).
 
-                ..note::
+                .. note::
                     Note that if "x" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
@@ -415,8 +414,7 @@ class ETransformer(nnx.Module):
                 strings like `z`).
 
             Mask_enc:
-                A :math:`lz \times lz`matrix denoting the Attention Mask to be used
-                in the Multi-Headed Self-Attention layer in the Encoder blocks.
+                Attention Mask to be used in the Multi-Headed Self-Attention layer in the Encoder blocks.
             
             n_epochs:
                 (int) the number of epochs (see Algorithm 11).

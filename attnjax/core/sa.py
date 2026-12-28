@@ -343,7 +343,7 @@ class SelfAttention(AttentionBase):
 
         See the docstring of AttentionBase.__init__().
 
-        ..note::
+        .. note::
 
             Argument `d_z` is no longer required as there is no separate context sequence.
         """
@@ -360,7 +360,7 @@ class SelfAttention(AttentionBase):
         
         See the docstring of AttentionBase.__call__().
 
-        ..note::
+        .. note::
         
             Argument `Z` is no longer required as there is no separate context sequence.
 

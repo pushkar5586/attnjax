@@ -391,7 +391,7 @@ class MultiHeadedSelfAttention(MultiHeadedAttentionBase):
 
         See the docstring of MultiHeadedAttentionBase.__init__().
 
-        ..note::
+        .. note::
         
             Argument `d_z` is no longer required as there is no separate context sequence.
 
@@ -410,7 +410,7 @@ class MultiHeadedSelfAttention(MultiHeadedAttentionBase):
 
         See the docstring of MultiHeadedAttentionBase.__call__()
 
-        ..note::
+        .. note::
                 
             Argument `Z` is no longer required as there is no separate context sequence.
 

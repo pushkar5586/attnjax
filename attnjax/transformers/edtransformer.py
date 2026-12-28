@@ -275,7 +275,7 @@ class Decoder(nnx.Module):
     ):
         r"""Initialize the Decoder Block.
 
-        ..note::
+        .. note::
 
             The suffix `_sa` refers to arguments that initialize the Multi-Headed Self-Attention block
             (in line 14 of the algorithm).
@@ -795,7 +795,7 @@ class EDTransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `x`).
 
-                ..note::
+                .. note::
                     Note that if "x" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
@@ -808,16 +808,13 @@ class EDTransformer(nnx.Module):
                 strings like `z`).
             
             Mask_enc:
-                A :math:`lz \times lz`matrix denoting the Attention Mask to be used
-                in the Multi-Headed Self-Attention layer in the Encoder blocks.
+                Attention Mask to be used in the Multi-Headed Self-Attention layer in the Encoder blocks.
             
             Mask_dec_sa:
-                A :math:`lx \times lx`matrix denoting the Attention Mask to be used
-                in the Multi-Headed Self-Attention layer in the Decoder blocks.
+                Attention Mask to be used in the Multi-Headed Self-Attention layer in the Decoder blocks.
             
             Mask_dec_ca:
-                A :math:`lz \times lx`matrix denoting the Attention Mask to be used
-                in the Multi-Headed Cross-Attention layer in the Decoder blocks.
+                Attention Mask to be used in the Multi-Headed Cross-Attention layer in the Decoder blocks.
 
             kv_cache:
                 KV cache that helps speed-up the inference from this transformer model. 
@@ -829,7 +826,7 @@ class EDTransformer(nnx.Module):
                 conditional probabilities derived from the primary and context sequences, with the
                 t-th column having the following interpretation:
 
-                ..math::
+                .. math::
                     
                     P[:, t] = P_{\theta}(x[t+1] | x[1:t], z) \in (0,1)^{Nv}
 
@@ -839,7 +836,7 @@ class EDTransformer(nnx.Module):
             When When `kv_cache is not None`:
                 1) A vector P of length :math:`Nv` representing token probabilities:
 
-                ..math::
+                .. math::
                     
                     P[:] = P_{\theta}(x[t+1] | x[1:t], z) \in (0,1)^{Nv}
 
@@ -937,7 +934,7 @@ class EDTransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `z`).
 
-                ..note::
+                .. note::
                     Note that if "z" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "z_toks"). Each of the tokens in "z_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "z_tokids"; which is then
@@ -1213,7 +1210,7 @@ class EDTransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `x`).
 
-                ..note::
+                .. note::
                     Note that if "x" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then

@@ -98,7 +98,7 @@ class Decoder(nnx.Module):
     ):
         r"""Initialize the Decoder Block.
 
-        ..note::
+        .. note::
 
             The suffix `_sa` refers to arguments that initialize the Multi-Headed Self-Attention block
             (in line 14 of the algorithm).
@@ -461,7 +461,7 @@ class DTransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `x`).
 
-                ..note::
+                .. note::
                     Note that if "x" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
@@ -483,7 +483,7 @@ class DTransformer(nnx.Module):
                 conditional probabilities derived from the primary and context sequences, with the
                 t-th column having the following interpretation:
 
-                ..math::
+                .. math::
                     
                     P[:, t] = P_{\theta}(x[t+1] | x[1:t]) \in (0,1)^{Nv}
 
@@ -492,7 +492,7 @@ class DTransformer(nnx.Module):
             
             When `kv_cache is not None`:
                 1) A vector P of length :math:`Nv` representing token probabilities:
-                ..math::
+                .. math::
                     
                     P[:] = P_{\theta}(x[t+1] | x[1:t]) \in (0,1)^{Nv}
 
@@ -583,7 +583,7 @@ class DTransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `x`).
 
-                ..note::
+                .. note::
                     Note that if "x" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
@@ -794,7 +794,7 @@ class DTransformer(nnx.Module):
                 size of the vocabulary (i.e., total number of distinct tokens used to tokenize
                 strings like `x`).
 
-                ..note::
+                .. note::
                     Note that if "x" is an actual/real sequence, it is first tokenized
                     into a sequence of tokens (say, "x_toks"). Each of the tokens in "x_toks" is replaced by 
                     its unique id :math:`\in \mathbb{N}` -- referred to as "x_tokids"; which is then
