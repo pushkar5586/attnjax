@@ -61,6 +61,47 @@ exclude_patterns = ["_build", "**.ipynb_checkpoints"]
 html_theme = "furo"
 html_static_path = ["_static"]
 html_title = "attnjax"
+html_css_files = ["custom.css"]
+html_js_files = ["external-links.js"]
+
+# Syntax highlighting that matches the theme in either mode.
+pygments_style = "friendly"
+pygments_dark_style = "nord"
+
+html_theme_options = {
+    # Brand accents; the landing page builds on these via _static/custom.css.
+    "light_css_variables": {
+        "color-brand-primary": "#1d4ed8",
+        "color-brand-content": "#1d4ed8",
+    },
+    "dark_css_variables": {
+        "color-brand-primary": "#7aa2ff",
+        "color-brand-content": "#7aa2ff",
+    },
+    # "Edit this page" / "View source" links point back at the repository.
+    "source_repository": "https://github.com/pushkar5586/attnjax/",
+    "source_branch": "main",
+    "source_directory": "sphinx_docs/",
+    "footer_icons": [
+        {
+            "name": "GitHub",
+            "url": "https://github.com/pushkar5586/attnjax",
+            "html": (
+                '<svg stroke="currentColor" fill="currentColor" stroke-width="0" '
+                'viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 '
+                '3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37'
+                '-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01'
+                '1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64'
+                '-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 '
+                '2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 '
+                '1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25'
+                '.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0016 '
+                '8c0-4.42-3.58-8-8-8z"></path></svg>'
+            ),
+            "class": "",
+        },
+    ],
+}
 
 
 def fix_nnx_signatures(app, what, name, obj, options, signature, return_annotation):
@@ -88,8 +129,28 @@ def fix_nnx_signatures(app, what, name, obj, options, signature, return_annotati
     return ("()", return_annotation)
 
 
+def show_toc_on_titleless_pages(app, pagename, templatename, context, doctree):
+    """Opt the landing page back into Furo's "On this page" panel.
+
+    Furo decides whether to show the right-hand table of contents with
+    ``has_not_enough_items_to_show_toc()``, which reads a document's toctree as
+    ``toctree[0][1]`` — that is, it expects a single top-level title node whose
+    children are the page's sections. The landing page has no reStructuredText
+    title (it builds its own hero in raw HTML instead), so its top-level
+    entries are the sections themselves, the lookup raises ``IndexError``, and
+    Furo concludes there is nothing worth showing.
+
+    The page does have a perfectly good table of contents, so hand it back.
+    Runs at a late priority so it lands after Furo's own page-context handler,
+    whichever order the theme happens to be set up in.
+    """
+    if context.get("toc") and pagename in {"index"}:
+        context["furo_hide_toc"] = False
+
+
 def setup(app):
     app.connect("autodoc-process-signature", fix_nnx_signatures)
+    app.connect("html-page-context", show_toc_on_titleless_pages, priority=900)
 
 
 def sort_by_source(module_name, names):

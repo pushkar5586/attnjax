@@ -10,7 +10,7 @@
 
 * ~~Read the full code for `DTransformer` to catch logical mistakes.~~
 
-* Read the full code for `EDTransformer` to catch logical mistakes.
+* ~~Read the full code for `EDTransformer` to catch logical mistakes.~~
 
 * ~~Read the full code for `ETransformer` to catch logical mistakes.~~
 
@@ -61,7 +61,7 @@
 | --------          | -------- | -------- |
 | dtransformer.py   | Yes      | Yes   |
 | etransformer.py   | Yes      | Yes   |
-| edtransformer.py  |          |       |
+| edtransformer.py  | Yes      | Yes   |
 
 
 

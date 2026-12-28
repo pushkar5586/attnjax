@@ -1,0 +1,313 @@
+/* ==========================================================================
+   attnjax — Furo theme extensions.
+
+   Everything here layers on top of Furo's own CSS variables, so the landing
+   page follows the reader's light/dark preference without a second palette.
+   ========================================================================== */
+
+:root {
+  --attn-accent:        #1d4ed8;
+  --attn-accent-soft:   rgba(29, 78, 216, 0.10);
+  --attn-accent-2:      #6d28d9;
+  --attn-amber:         #b45309;
+  --attn-card-radius:   14px;
+  --attn-hero-radius:   20px;
+
+  /* Global type scale for the docs. 1 = Furo's defaults. Every font size in
+     this file, and the article's base size, is multiplied by it — so this is
+     the one number to turn if the text wants to be bigger or smaller. */
+  --attn-text-scale:    0.8;
+}
+
+/* --------------------------------------------------------------------------
+   Type scale
+
+   Furo gives headings em-based sizes (h1 2.5em, h2 2em, h3 1.5em, ...) and
+   leaves the article at the browser default, so setting the article's base
+   size scales prose and headings by the same factor. Code blocks, API
+   signatures and captions are percentage-based off the same base and follow
+   along; the two admonition sizes are in rem, so they are scaled by hand.
+   The navigation chrome (sidebar, TOC) is deliberately left alone.
+   -------------------------------------------------------------------------- */
+
+article[role="main"] {
+  font-size: calc(1rem * var(--attn-text-scale));
+}
+
+article[role="main"] .admonition,
+article[role="main"] .topic {
+  --admonition-font-size: calc(0.8125rem * var(--attn-text-scale));
+  --admonition-title-font-size: calc(0.8125rem * var(--attn-text-scale));
+}
+
+body[data-theme="dark"] {
+  --attn-accent:        #7aa2ff;
+  --attn-accent-soft:   rgba(122, 162, 255, 0.12);
+  --attn-accent-2:      #c4a7ff;
+  --attn-amber:         #f0b429;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) {
+    --attn-accent:      #7aa2ff;
+    --attn-accent-soft: rgba(122, 162, 255, 0.12);
+    --attn-accent-2:    #c4a7ff;
+    --attn-amber:       #f0b429;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Hero
+   -------------------------------------------------------------------------- */
+
+.attn-hero {
+  position: relative;
+  overflow: hidden;
+  /* Furo emits its "view/edit this page" + light-dark toggle row as a
+     float: right immediately before <article>. Without clearing it, the float
+     intrudes into the hero's right edge: the icons render beside the hero
+     instead of above it, and the centred text is pushed off-centre relative
+     to the prose below. */
+  clear: both;
+  margin: 0 0 3rem;
+  padding: 3.25rem 2.25rem 2.75rem;
+  border: 1px solid var(--color-background-border);
+  border-radius: var(--attn-hero-radius);
+  background:
+    radial-gradient(90% 120% at 12% 0%, var(--attn-accent-soft) 0%, transparent 62%),
+    var(--color-background-secondary);
+  text-align: center;
+}
+
+.attn-hero__eyebrow {
+  display: inline-block;
+  margin-bottom: 1.1rem;
+  padding: 0.3rem 0.85rem;
+  border: 1px solid var(--color-background-border);
+  border-radius: 999px;
+  background: var(--color-background-primary);
+  font-size: calc(0.75rem * var(--attn-text-scale));
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-foreground-muted);
+}
+
+.attn-hero h1 {
+  margin: 0;
+  font-size: calc(clamp(2.9rem, 8vw, 4.4rem) * var(--attn-text-scale));
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+  background: linear-gradient(100deg, var(--attn-accent) 0%, var(--attn-accent-2) 70%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.attn-hero__tagline {
+  margin: 1rem auto 0;
+  max-width: 46rem;
+  font-size: calc(1.22rem * var(--attn-text-scale));
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--color-foreground-primary);
+}
+
+.attn-hero__sub {
+  margin: 0.85rem auto 0;
+  max-width: 44rem;
+  font-size: calc(1rem * var(--attn-text-scale));
+  line-height: 1.65;
+  color: var(--color-foreground-secondary);
+}
+
+.attn-hero__sub a { font-weight: 600; }
+
+.attn-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  justify-content: center;
+  margin-top: 1.9rem;
+}
+
+.attn-btn {
+  display: inline-block;
+  padding: 0.62rem 1.3rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: calc(0.93rem * var(--attn-text-scale));
+  font-weight: 650;
+  text-decoration: none !important;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.attn-btn--primary {
+  background: var(--attn-accent);
+  color: #fff !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+body[data-theme="dark"] .attn-btn--primary { color: #0b1220 !important; }
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) .attn-btn--primary { color: #0b1220 !important; }
+}
+
+.attn-btn--ghost {
+  background: var(--color-background-primary);
+  border-color: var(--color-background-border);
+  color: var(--color-foreground-primary) !important;
+}
+
+.attn-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+
+.attn-hero__meta {
+  margin: 1.7rem 0 0;
+  font-size: calc(0.82rem * var(--attn-text-scale));
+  letter-spacing: 0.02em;
+  color: var(--color-foreground-muted);
+}
+
+.attn-hero__meta code {
+  background: var(--color-background-primary);
+  font-size: calc(0.82rem * var(--attn-text-scale));
+}
+
+/* --------------------------------------------------------------------------
+   Card grids
+   -------------------------------------------------------------------------- */
+
+.attn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16.5rem, 1fr));
+  gap: 1rem;
+  margin: 1.6rem 0 2.4rem;
+}
+
+.attn-grid--two { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
+
+.attn-card {
+  padding: 1.25rem 1.3rem;
+  border: 1px solid var(--color-background-border);
+  border-radius: var(--attn-card-radius);
+  background: var(--color-background-primary);
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.attn-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--attn-accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09);
+}
+
+.attn-card__icon {
+  display: block;
+  margin-bottom: 0.55rem;
+  font-size: calc(1.15rem * var(--attn-text-scale));
+  line-height: 1;
+}
+
+.attn-card h3 {
+  margin: 0 0 0.45rem;
+  font-size: calc(1rem * var(--attn-text-scale));
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--color-foreground-primary);
+}
+
+.attn-card p {
+  margin: 0;
+  font-size: calc(0.9rem * var(--attn-text-scale));
+  line-height: 1.6;
+  color: var(--color-foreground-secondary);
+}
+
+.attn-card code {
+  font-size: 0.84em;
+  background: var(--color-background-secondary);
+}
+
+/* Link cards — whole card is clickable. */
+a.attn-card {
+  display: block;
+  text-decoration: none !important;
+}
+
+a.attn-card h3 { color: var(--attn-accent); }
+
+a.attn-card::after {
+  content: "→";
+  display: inline-block;
+  margin-top: 0.7rem;
+  font-weight: 700;
+  color: var(--attn-accent);
+  transition: transform 0.14s ease;
+}
+
+a.attn-card:hover::after { transform: translateX(3px); }
+
+/* --------------------------------------------------------------------------
+   Figures / diagrams
+   -------------------------------------------------------------------------- */
+
+.attn-figure {
+  margin: 1.8rem 0 2.2rem;
+  padding: 1.1rem;
+  border: 1px solid var(--color-background-border);
+  border-radius: var(--attn-card-radius);
+  background: var(--color-background-secondary);
+}
+
+.attn-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.attn-figure + p.caption,
+.attn-figure__caption {
+  margin-top: -1.5rem;
+  margin-bottom: 2.2rem;
+  font-size: calc(0.85rem * var(--attn-text-scale));
+  text-align: center;
+  color: var(--color-foreground-muted);
+}
+
+/* Furo ships .only-light / .only-dark, but spell it out so the diagrams also
+   behave when this stylesheet is reused outside the theme. */
+body[data-theme="dark"] .only-light,
+body[data-theme="light"] .only-dark { display: none !important; }
+
+/* --------------------------------------------------------------------------
+   Small type touches
+   -------------------------------------------------------------------------- */
+
+.attn-rule {
+  height: 1px;
+  margin: 3rem 0 2.2rem;
+  border: 0;
+  background: linear-gradient(90deg, var(--color-background-border), transparent);
+}
+
+.attn-kicker {
+  margin: 0 0 0.3rem;
+  font-size: calc(0.74rem * var(--attn-text-scale));
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--attn-accent);
+}
+
+/* Algorithm-map table: keep it airy and let the class column breathe. */
+table.attn-map { width: 100%; }
+table.attn-map td, table.attn-map th { padding: 0.5rem 0.7rem; }
+table.attn-map td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* The shape-suffix glossary reads better in mono. */
+dl.attn-shapes dt { font-family: var(--font-stack--monospace); font-size: 0.92em; }
