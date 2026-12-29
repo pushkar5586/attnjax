@@ -36,7 +36,6 @@
   - [Verifying the cached path](#verifying-the-cached-path)
 - [Tests](#tests)
 - [Documentation](#documentation)
-- [Roadmap](#roadmap)
 - [A note on provenance](#a-note-on-provenance)
 - [Reference](#reference)
 - [License](#license)
@@ -311,20 +310,6 @@ on every push to `main`.
 
 The diagrams above are generated, not drawn — see [`sphinx_docs/diagrams/`](sphinx_docs/diagrams/),
 which emits matched light/dark SVG pairs from a small `svgkit` layout helper.
-
----
-
-## Roadmap
-
-See [TODO.md](TODO.md) for the working list. The current headline items:
-
-- [ ] **Ragged sequence buffers** — store uneven-length sequences with padding *plus* `(start, end)`
-      offsets, and teach the transformer logic to work over `(buffer, start, end)`.
-- [ ] **Range-aware KV cache** — a pre-allocated buffer with an explicit valid range `[start, end]`
-      handed to `Mask.apply()`, replacing the current pointer-and-roll scheme.
-- [ ] **Dropout** in both attention blocks and in all three transformer models.
-- [ ] Train a `DTransformer` on simple arithmetic expressions.
-- [x] KV-cache support in `Attention`, `DTransformer` and `EDTransformer`.
 
 ---
 
