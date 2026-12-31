@@ -317,9 +317,8 @@ which emits matched light/dark SVG pairs from a small `svgkit` layout helper.
 
 > [!NOTE]
 > `attnjax` contains **no AI-generated code**. All modules and code are manually designed and
-> implemented by me (i.e., human). AI tooling (Claude Opus 5+) is used **exclusively for
-> documentation**. No "vibe coding" or
-> autosuggested code has been used anywhere in the codebase.
+> implemented by me, a human. AI tooling (Claude Opus 5+) is used **exclusively**  for
+> preparing this **Readme** page and the **Sphinx Documenation** pages (with in-code doctrings written by me, a human).
 
 ---
 
