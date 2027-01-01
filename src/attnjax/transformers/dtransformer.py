@@ -255,19 +255,19 @@ class Decoder(nnx.Module):
             
             X_deXlx = X
 
-            X_deXlx = jax.vmap(\
+            Xtilda_deXlx = jax.vmap(\
                     lambda z_de: self.layer_norm1(e=z_de),\
                     in_axes=(1), out_axes=(1)\
                 )(X_deXlx)
-            Vtilda_deXlx = self.mhsa(X=X_deXlx, Mask=Mask)
+            Vtilda_deXlx = self.mhsa(X=Xtilda_deXlx, Mask=Mask)
             X_deXlx = X_deXlx + Vtilda_deXlx
-            X_deXlx = jax.vmap(\
+            Xtilda_deXlx = jax.vmap(\
                 lambda z_de: self.layer_norm2(e=z_de),\
                 in_axes=(1), out_axes=(1)\
             )(X_deXlx)
             X_deXlx = X_deXlx + (\
                 self.Wmlp2_deXdmlp @ self.act_mlp1(\
-                self.Wmlp1_dmlpXde @ X_deXlx + self.bmlp1_dmlpX1\
+                self.Wmlp1_dmlpXde @ Xtilda_deXlx + self.bmlp1_dmlpX1\
                 ) + self.bmlp2_deX1\
             )
             return X_deXlx
@@ -280,13 +280,13 @@ class Decoder(nnx.Module):
             X_deX1 = X
             jaxassert(jnp.logical_and(len(X_deX1.shape) == 2, X_deX1.shape[1] == 1))
 
-            X_deX1 = self.layer_norm1(e=X_deX1[:,0])[:, None]
-            Vtilda_deX1, mhsa_kv_cache = self.mhsa(X=X_deX1, Mask=Mask, kv_cache=kv_cache.mhsa_kv_cache)
+            Xtilda_deX1 = self.layer_norm1(e=X_deX1[:,0])[:, None]
+            Vtilda_deX1, mhsa_kv_cache = self.mhsa(X=Xtilda_deX1, Mask=Mask, kv_cache=kv_cache.mhsa_kv_cache)
             X_deX1 = X_deX1 + Vtilda_deX1
-            X_deX1 = self.layer_norm2(e=X_deX1[:,0])[:, None]
+            Xtilda_deX1 = self.layer_norm2(e=X_deX1[:,0])[:, None]
             X_deX1 = X_deX1 + (\
                 self.Wmlp2_deXdmlp @ self.act_mlp1(\
-                self.Wmlp1_dmlpXde @ X_deX1 + self.bmlp1_dmlpX1\
+                self.Wmlp1_dmlpXde @ Xtilda_deX1 + self.bmlp1_dmlpX1\
                 ) + self.bmlp2_deX1\
             )
             return X_deX1, DecoderKVCache(mhsa_kv_cache=mhsa_kv_cache)
@@ -617,9 +617,12 @@ class DTransformer(nnx.Module):
         if _test_infer_impl: jaxassert( _test_x_tokids is not None)
 
         # First, initialize and populate the KV caches with the Keys and Values of the prompt sequence.
+        max_buff_size = jnp.min(jnp.array([\
+            l_gen_max+prompt_x_tokids.shape[0],\
+            transformer.lmax]))
         kv_cache = transformer.init_kv_cache(\
-            init_buffer_size=l_gen_max,\
-            max_buffer_size=l_gen_max,\
+            init_buffer_size=max_buff_size,\
+            max_buffer_size=max_buff_size,\
             prealloc_cache=True,\
         )
         (kv_cache, last_p_Nv) = DTransformer.populate_kv_cache(\
