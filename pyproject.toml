@@ -39,5 +39,5 @@ docs = [
 ]
 
 [tool.setuptools.packages.find]
-where = ["."]
+where = ["src"]
 include = ["attnjax*"]
