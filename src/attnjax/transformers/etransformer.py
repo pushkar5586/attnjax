@@ -18,6 +18,7 @@ from ..core.mha import (\
 )
 from ..core.layer_norm import LayerNorm
 
+from ..utils.loss_utils import masked_logprob_sum
 from ..utils.checks import jaxassert
 from typing import Optional, Any
 from ..core.types import (\
@@ -26,6 +27,7 @@ from ..core.types import (\
     Matrix,\
     Sequence_t,\
     MatrixRowwiseSoftmax_t,\
+    MatrixRowwiseLogSoftmax_t,\
     Zero,\
 )
 from ..core.mask import AttentionMaskBase
@@ -228,6 +230,7 @@ class ETransformer(nnx.Module):
         use_bias_f : Optional[bool] = False,\
         act_mlp_f : Optional[callable] = nnx.gelu,\
         matrix_rowwise_softmax_forprobs : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
+        matrix_rowwise_log_softmax_forprobs : Optional[MatrixRowwiseLogSoftmax_t] = partial(nnx.log_softmax, axis=-1),\
         #All other params:
         param_dtype : Optional[Any] = jnp.float32,\
         param_init : Optional[callable] = default_param_init,\
@@ -279,6 +282,7 @@ class ETransformer(nnx.Module):
         )
 
         self.matrix_rowwise_softmax_forprobs = matrix_rowwise_softmax_forprobs
+        self.matrix_rowwise_log_softmax_forprobs = matrix_rowwise_log_softmax_forprobs
         return
 
     @staticmethod
@@ -294,15 +298,18 @@ class ETransformer(nnx.Module):
     def __call__(self,\
         x_tokids : jax.Array,\
         Mask_enc : AttentionMaskBase,\
+        log_probs : Optional[bool] = False,\
     ):
         return self.forward(\
             x_tokids=x_tokids,\
             Mask_enc=Mask_enc,\
+            log_probs=log_probs,\
         )
 
     def forward(self,\
         x_tokids : jax.Array,\
         Mask_enc : AttentionMaskBase,\
+        log_probs : Optional[bool] = False,\
     ):
         r"""Forward pass of the ETransformer as described in steps 1-12 of ``Algorithm 9``
         presented in the following paper:
@@ -325,6 +332,12 @@ class ETransformer(nnx.Module):
             
             Mask_enc:
                 Attention Mask to be used in the Multi-Headed Self-Attention layer in the Encoder blocks.
+            
+            log_probs:
+                (bool) When False (the default), P is returned as probabilities. When True, the
+                natural logarithm of P is returned instead, via a log-softmax, so that a probability
+                which underflows to 0 in `param_dtype` yields a large finite log-probability rather
+                than `-inf`. Used by `ETransformer.train`.
 
         Returns:
             A matrix P of shape :math:`Nv \times lx \in (0,1)^{Nv \times lx}` representing a
@@ -354,7 +367,10 @@ class ETransformer(nnx.Module):
             in_axes=(1), out_axes=(1)\
         )(X_dfXlx)
 
-        P_NvXlx = self.matrix_rowwise_softmax_forprobs((self.Wu_NvXdf @ X_dfXlx).T).T
+        rowwise_forprobs = self.matrix_rowwise_log_softmax_forprobs if log_probs\
+            else self.matrix_rowwise_softmax_forprobs
+        
+        P_NvXlx = rowwise_forprobs((self.Wu_NvXdf @ X_dfXlx).T).T
         return P_NvXlx
 
 
@@ -446,22 +462,17 @@ class ETransformer(nnx.Module):
             x_masked_tokids_lx = jnp.where(bernoulli_mask_lx, mask_token_id, x_tokids_lx)
 
             # b. run the forward pass on the masked sequence.
-            P_NvXlx = model.forward(\
+            logP_NvXlx = model.forward(\
                 x_tokids=x_masked_tokids_lx,\
                 Mask_enc=Mask_enc,\
+                log_probs=True,\
             )
 
             # c. compute the (negative) loglikelood for masked tokens only.
-            def f(c : tuple[float, Matrix], i : tuple[float, int]) -> tuple[tuple[float, Matrix], float]:
-                lt, P_NvXlx = c
-                bmask, xt, t = i
-                lt = lt + jnp.where(bmask, jnp.log(P_NvXlx[xt,t]), 0.)
-                return (lt, P_NvXlx), lt
-            
-            (loglikelihood, _), _ = jax.lax.scan(\
-                f=f,\
-                init=(0., P_NvXlx),\
-                xs=(bernoulli_mask_lx, x_tokids_lx, jnp.arange(lx))\
+            loglikelihood = masked_logprob_sum(\
+                logP_CXl=logP_NvXlx,\
+                targets_l=x_tokids_lx,\
+                mask_l=bernoulli_mask_lx,\
             )
             return -loglikelihood
 

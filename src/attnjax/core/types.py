@@ -15,6 +15,7 @@ Tensor       = jax.Array          # shape = (n,m,...)
 Sequence_t = Matrix
 SequenceBatch_t = Tensor
 MatrixRowwiseSoftmax_t = Callable[[Matrix], Matrix]
+MatrixRowwiseLogSoftmax_t = Callable[[Matrix], Matrix]
 
 
 

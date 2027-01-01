@@ -34,6 +34,7 @@ from ..core.mha import (\
 )
 from ..core.layer_norm import LayerNorm
 
+from ..utils.loss_utils import masked_logprob_sum
 from ..utils.checks import jaxassert
 from typing import Optional, Any
 from ..core.types import (\
@@ -42,6 +43,7 @@ from ..core.types import (\
     Matrix,\
     Sequence_t,\
     MatrixRowwiseSoftmax_t,\
+    MatrixRowwiseLogSoftmax_t,\
     Zero,\
 )
 from ..core.tensorbuf import TensorBuf, alloc_tensor_buf
@@ -581,6 +583,7 @@ class EDTransformer(nnx.Module):
         param_init_dec : Optional[callable] = default_param_init,\
         #Final Layer:
         matrix_rowwise_softmax_forprobs : Optional[MatrixRowwiseSoftmax_t] = partial(nnx.softmax, axis=-1),\
+        matrix_rowwise_log_softmax_forprobs : Optional[MatrixRowwiseLogSoftmax_t] = partial(nnx.log_softmax, axis=-1),\
         #All other params:
         param_dtype : Optional[Any] = jnp.float32,\
         param_init : Optional[callable] = default_param_init,\
@@ -657,6 +660,7 @@ class EDTransformer(nnx.Module):
         self.decoder_blocks = create_decoder(jprngkeys[L_enc:])
 
         self.matrix_rowwise_softmax_forprobs = matrix_rowwise_softmax_forprobs
+        self.matrix_rowwise_log_softmax_forprobs = matrix_rowwise_log_softmax_forprobs
         return
 
     def init_kv_cache(self,\
@@ -744,6 +748,8 @@ class EDTransformer(nnx.Module):
         Mask_dec_sa : AttentionMaskBase,\
         Mask_dec_ca : AttentionMaskBase,\
         kv_cache : Optional[EDTransformerKVCache] = None,\
+        curr_seqlen : int = None,\
+        log_probs : Optional[bool] = False,\
     ):
         return self.forward(\
             x_tokids=x_tokids,\
@@ -752,6 +758,8 @@ class EDTransformer(nnx.Module):
             Mask_dec_sa=Mask_dec_sa,\
             Mask_dec_ca=Mask_dec_ca,\
             kv_cache=kv_cache,\
+            curr_seqlen=curr_seqlen,\
+            log_probs=log_probs,\
         )
 
 
@@ -781,6 +789,7 @@ class EDTransformer(nnx.Module):
         Mask_dec_ca : AttentionMaskBase,\
         kv_cache : Optional[EDTransformerKVCache] = None,\
         curr_seqlen : int = None,\
+        log_probs : Optional[bool] = False,\
     ) -> Matrix | tuple[Array, EDTransformerKVCache]:
         r"""Forward pass of the EDTransformer as described in steps 1-21 of ``Algorithm 8``
         presented in the following paper:
@@ -819,6 +828,12 @@ class EDTransformer(nnx.Module):
             kv_cache:
                 KV cache that helps speed-up the inference from this transformer model. 
                 If set to `None`, we are in training model, else in inference mode.
+
+            log_probs:
+                (bool) When False (the default), P is returned as probabilities. When True, the
+                natural logarithm of P is returned instead, via a log-softmax, so that a probability
+                which underflows to 0 in `param_dtype` yields a large finite log-probability rather
+                than `-inf`. Used by `EDTransformer.train`.
 
         Returns:
             When `kv_cache is None`:
@@ -869,8 +884,10 @@ class EDTransformer(nnx.Module):
                 X=X_deXlx, Z=Z_deXlz,\
                 Mask_sa=Mask_dec_sa, Mask_ca=Mask_dec_ca\
             )
-            
-            P_NvXlx = self.matrix_rowwise_softmax_forprobs((self.Wu_NvXde @ X_deXlx).T).T
+
+            rowwise_forprobs = self.matrix_rowwise_log_softmax_forprobs if log_probs\
+                else self.matrix_rowwise_softmax_forprobs
+            P_NvXlx = rowwise_forprobs((self.Wu_NvXde @ X_deXlx).T).T
             return P_NvXlx
         else:
             #in infer mode.
@@ -1260,22 +1277,19 @@ class EDTransformer(nnx.Module):
             Mask_dec_sa : AttentionMaskBase,\
             Mask_dec_ca : AttentionMaskBase,\
         ) -> float:
-            P_NvXlx = model.forward(\
+            logP_NvXlx = model.forward(\
                 x_tokids=x_tokids_lx,\
                 z_tokids=z_tokids_lz,\
                 Mask_enc=Mask_enc,\
                 Mask_dec_sa=Mask_dec_sa,\
                 Mask_dec_ca=Mask_dec_ca,\
+                log_probs=True,\
             )
-            def f(c : tuple[float, Matrix], i : tuple[float, int]) -> tuple[tuple[float, Matrix], float]:
-                currLogLLsum, P_NvXlx = c
-                xtp1, t = i
-                numLogLLsum = currLogLLsum + jnp.log(P_NvXlx[xtp1,t])
-                return (numLogLLsum, P_NvXlx), numLogLLsum
-            (loglikelihood, _), _ = jax.lax.scan(\
-                f=f,\
-                init=(0., P_NvXlx),\
-                xs=(x_tokids_lx[1:], jnp.arange(lx-1))\
+            ## next-token prediction: column t predicts token t+1, so drop the last column
+            ## and the first target.
+            loglikelihood = masked_logprob_sum(\
+                logP_CXl=logP_NvXlx[:, :-1],\
+                targets_l=x_tokids_lx[1:],\
             )
             return -loglikelihood
 
